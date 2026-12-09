@@ -97,7 +97,10 @@ class CloudTransactionRegistry:
             writer, {}
         ).get(sequence)
 
-        if transaction is None:
+        if (
+            transaction is None
+            or transaction.serial != frame["serial"]
+        ):
             return frame["raw"]
 
         restored = (

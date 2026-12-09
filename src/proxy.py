@@ -1,6 +1,8 @@
 import asyncio
 import logging
 import time
+import os
+from diagnostics import Diagnostics
 
 from solarman import FrameParser
 from cloud_transactions import CloudTransactionRegistry
@@ -22,20 +24,39 @@ class SolarmanProxy:
         self.bridge = None
         self.cloud_transactions = CloudTransactionRegistry()
         self.write_locks = {}
+        self.max_session_age = float(
+            os.getenv("MODBUS_DIAGNOSTICS_MAX_SESSION_AGE", "30")
+        )
+        self.diagnostics = Diagnostics(self)
 
     def select_logger(self):
 
+        now = time.monotonic()
+
+        active = [
+            writer
+            for writer in self.sessions.values()
+            if not writer.is_closing()
+        ]
+
+        if any(
+            writer not in self.session_activity
+            for writer in active
+        ):
+            raise ConnectionError(
+                "New logger session awaiting validation"
+            )
+
         candidates = [
             (timestamp, writer)
-            for writer, timestamp
-            in self.session_activity.items()
-            if writer in self.sessions.values()
-            and not writer.is_closing()
+            for writer, timestamp in self.session_activity.items()
+            if writer in active
+            and now - timestamp <= self.max_session_age
         ]
 
         if not candidates:
             raise ConnectionError(
-                "No validated logger session"
+                "No fresh validated logger session"
             )
 
         timestamp, writer = max(
@@ -46,7 +67,7 @@ class SolarmanProxy:
         log.info(
             "SELECTED LOGGER %s age=%.1fs",
             writer.get_extra_info("peername"),
-            time.monotonic() - timestamp
+            now - timestamp
         )
 
         return writer
@@ -142,12 +163,20 @@ class SolarmanProxy:
                         frame, logger_writer
                     )
 
+                    self.diagnostics.cloud_frame(
+                        logger_writer, frame
+                    )
+
                     continue
 
                 if direction == "LOGGER -> CLOUD":
 
                     self.register_activity(
                         frame, logger_writer
+                    )
+
+                    self.diagnostics.logger_frame(
+                        logger_writer, frame
                     )
 
                     if self.bridge is not None:
@@ -164,6 +193,11 @@ class SolarmanProxy:
                     )
 
                     writer.write(raw)
+
+                    self.diagnostics.forwarded(
+                        logger_writer, frame
+                    )
+
                     await writer.drain()
 
                     if frame["control"] == 0x4210:
@@ -187,6 +221,8 @@ class SolarmanProxy:
         cloud_writer = None
         tasks = []
 
+        self.sessions[peer] = writer
+
         try:
             cloud_reader, cloud_writer = await asyncio.wait_for(
                 asyncio.open_connection(
@@ -200,8 +236,6 @@ class SolarmanProxy:
                 "CLOUD CONNECTED %s",
                 cloud_writer.get_extra_info("peername")
             )
-
-            self.sessions[peer] = writer
 
             tasks = [
                 asyncio.create_task(
@@ -238,6 +272,7 @@ class SolarmanProxy:
         finally:
             self.sessions.pop(peer, None)
             self.session_activity.pop(writer, None)
+            writer.close()
 
             for task in tasks:
                 task.cancel()
@@ -247,6 +282,8 @@ class SolarmanProxy:
                     *tasks,
                     return_exceptions=True
                 )
+
+            await self.diagnostics.remove_session(writer)
 
             if self.bridge is not None:
                 self.bridge.remove_session(writer)

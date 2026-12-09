@@ -16,6 +16,11 @@ services:
       LOGGER_SERIAL: "3523724287"
       CLOUD_HOST: access1.solarmanpv.com
       CLOUD_PORT: "10000"
+      MODBUS_DIAGNOSTICS_ENABLED: "true"
+      MODBUS_DIAGNOSTICS_TIMEOUT: "15"
+      MODBUS_DIAGNOSTICS_INTERVAL: "2"
+      MODBUS_DIAGNOSTICS_MAX_SESSION_AGE: "30"
+      MODBUS_DIAGNOSTICS_MAX_REQUESTS: "10"
     volumes:
       - ./src:/app:ro
       - /usr/share/zoneinfo/Europe/Rome:/etc/localtime:ro

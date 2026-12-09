@@ -64,6 +64,13 @@ class ModbusBridge:
         )
 
         if rtu is None:
+            diagnostics = getattr(self.proxy, "diagnostics", None)
+
+            if diagnostics is not None:
+                diagnostics.unknown_response(
+                    logger_writer, sequence, frame
+                )
+
             log.warning(
                 "MODBUS UNKNOWN RESPONSE - NOT FORWARDED"
             )
@@ -94,7 +101,9 @@ class ModbusBridge:
 
         self.transactions.remove_session(writer)
 
-    async def execute(self, frame):
+    async def execute(
+        self, frame, expected_writer=None, timeout=None
+    ):
 
         request = parse_read_request(frame)
 
@@ -104,6 +113,9 @@ class ModbusBridge:
         async with self.lock:
 
             writer = self.proxy.select_logger()
+
+            if expected_writer is not None and writer is not expected_writer:
+                raise ConnectionError("Logger session changed")
 
             if writer.is_closing():
                 raise ConnectionError("Logger disconnected")
@@ -116,6 +128,9 @@ class ModbusBridge:
 
                     if writer.is_closing():
                         raise ConnectionError("Logger disconnected")
+
+                    if self.proxy.select_logger() is not writer:
+                        raise ConnectionError("Logger session changed")
 
                     excluded = (
                         self.proxy.cloud_transactions.reserved_sequences(
@@ -164,7 +179,7 @@ class ModbusBridge:
 
                 response = await asyncio.wait_for(
                     future,
-                    timeout=self.timeout
+                    timeout=self.timeout if timeout is None else timeout
                 )
 
                 return build_frame(
