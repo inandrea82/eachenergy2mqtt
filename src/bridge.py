@@ -58,14 +58,7 @@ class ModbusBridge:
 
         async with self.lock:
 
-            sessions = list(self.proxy.sessions.values())
-
-            if len(sessions) != 1:
-                raise ConnectionError(
-                    "No unique active logger session"
-                )
-
-            writer = sessions[0]
+            writer = self.proxy.select_logger()
 
             if writer.is_closing():
                 raise ConnectionError("Logger disconnected")
