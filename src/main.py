@@ -4,6 +4,8 @@ import os
 
 from proxy import SolarmanProxy
 from bridge import ModbusBridge
+from native_client import NativeClient
+from poller import NativePoller
 
 
 logging.basicConfig(
@@ -45,7 +47,7 @@ async def main():
         modbus_port
     )
 
-    log.info("EACHENERGY2MQTT v0.2.2-rc4")
+    log.info("EACHENERGY2MQTT v0.3.0-rc1")
     log.info("LISTEN: %s:%s", listen_host, listen_port)
     log.info("MODBUS: %s:%s", modbus_host, modbus_port)
     log.info(
@@ -56,11 +58,77 @@ async def main():
     log.info("LOGGER: %s", proxy.logger_ip)
     log.info("SERIAL: %s", proxy.serial)
 
-    async with server, modbus_server:
-        await asyncio.gather(
-            server.serve_forever(),
-            modbus_server.serve_forever()
+    polling_enabled = (
+        os.getenv(
+            "NATIVE_POLLING_ENABLED", "false"
+        ).lower() == "true"
+    )
+
+    poller = None
+
+    if polling_enabled:
+
+        client = NativeClient(
+            host=os.getenv(
+                "NATIVE_HOST", proxy.logger_ip
+            ),
+            port=int(os.getenv(
+                "NATIVE_PORT", "8899"
+            )),
+            serial=proxy.serial,
+            timeout=float(os.getenv(
+                "NATIVE_REQUEST_TIMEOUT", "3"
+            )),
+            retries=int(os.getenv(
+                "NATIVE_REQUEST_RETRIES", "2"
+            )),
+            retry_delay=float(os.getenv(
+                "NATIVE_RETRY_DELAY", "2"
+            )),
+            reconnect_delay=float(os.getenv(
+                "NATIVE_RECONNECT_DELAY", "5"
+            )),
+            connect_timeout=float(os.getenv(
+                "NATIVE_CONNECT_TIMEOUT", "3"
+            )),
         )
+
+        poller = NativePoller(
+            client,
+            interval=float(os.getenv(
+                "NATIVE_POLL_INTERVAL", "5"
+            )),
+            summary_interval=float(os.getenv(
+                "NATIVE_SUMMARY_INTERVAL", "60"
+            )),
+        )
+
+        log.info(
+            "NATIVE POLLING ENABLED %s:%s",
+            client.host,
+            client.port,
+        )
+
+    else:
+        log.info("NATIVE POLLING DISABLED")
+
+    async with server, modbus_server:
+
+        async with asyncio.TaskGroup() as tasks:
+
+            tasks.create_task(
+                server.serve_forever()
+            )
+
+            tasks.create_task(
+                modbus_server.serve_forever()
+            )
+
+            if poller is not None:
+
+                tasks.create_task(
+                    poller.run()
+                )
 
 
 if __name__ == "__main__":
