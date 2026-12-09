@@ -15,6 +15,7 @@ class ModbusBridge:
         self.lock = asyncio.Lock()
         self.pending = None
         self.timeout = 45
+        self.max_local_transactions = 32
         self.transactions = TransactionRegistry()
 
     def intercept(self, frame, logger_writer):
@@ -79,6 +80,18 @@ class ModbusBridge:
         return True
 
     def remove_session(self, writer):
+
+        pending = self.pending
+
+        if (
+            pending is not None
+            and pending["writer"] is writer
+            and not pending["future"].done()
+        ):
+            pending["future"].set_exception(
+                ConnectionError("Logger disconnected")
+            )
+
         self.transactions.remove_session(writer)
 
     async def execute(self, frame):
@@ -95,39 +108,59 @@ class ModbusBridge:
             if writer.is_closing():
                 raise ConnectionError("Logger disconnected")
 
-            transaction = self.transactions.allocate(
-                writer, request
-            )
-            sequence = transaction.sequence
-
-            raw = build_frame(
-                frame["control"],
-                sequence,
-                frame["serial"],
-                frame["payload"]
-            )
-
+            sequence = None
             future = asyncio.get_running_loop().create_future()
 
-            self.pending = {
-                "future": future,
-                "sequence": sequence,
-                "request": request,
-                "writer": writer,
-            }
-
             try:
-                log.info(
-                    "MODBUS TX slave=%s fc=%s addr=%s count=%s seq=%s",
-                    request["slave"],
-                    request["function"],
-                    request["address"],
-                    request["count"],
-                    sequence
-                )
+                async with self.proxy.write_lock(writer):
 
-                writer.write(raw)
-                await writer.drain()
+                    if writer.is_closing():
+                        raise ConnectionError("Logger disconnected")
+
+                    excluded = (
+                        self.proxy.cloud_transactions.reserved_sequences(
+                            writer
+                        )
+                    )
+
+                    if len(
+                        self.transactions.reserved_sequences(writer)
+                    ) >= self.max_local_transactions:
+                        raise RuntimeError(
+                            "Local transaction budget exhausted"
+                        )
+
+                    transaction = self.transactions.allocate(
+                        writer, request, excluded
+                    )
+
+                    sequence = transaction.sequence
+
+                    raw = build_frame(
+                        frame["control"],
+                        sequence,
+                        frame["serial"],
+                        frame["payload"]
+                    )
+
+                    self.pending = {
+                        "future": future,
+                        "sequence": sequence,
+                        "request": request,
+                        "writer": writer,
+                    }
+
+                    log.info(
+                        "MODBUS TX slave=%s fc=%s addr=%s count=%s seq=%s",
+                        request["slave"],
+                        request["function"],
+                        request["address"],
+                        request["count"],
+                        sequence
+                    )
+
+                    writer.write(raw)
+                    await writer.drain()
 
                 response = await asyncio.wait_for(
                     future,
@@ -143,11 +176,14 @@ class ModbusBridge:
                 )
 
             finally:
-                self.transactions.expire(writer, sequence)
+                if sequence is not None:
+                    self.transactions.expire(writer, sequence)
                 self.pending = None
 
                 if not future.done():
                     future.cancel()
+                elif not future.cancelled():
+                    future.exception()
 
     async def handle_client(self, reader, writer):
 

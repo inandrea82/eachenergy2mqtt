@@ -3,6 +3,7 @@ import logging
 import time
 
 from solarman import FrameParser
+from cloud_transactions import CloudTransactionRegistry
 
 log = logging.getLogger("proxy")
 
@@ -19,6 +20,8 @@ class SolarmanProxy:
         self.sessions = {}
         self.session_activity = {}
         self.bridge = None
+        self.cloud_transactions = CloudTransactionRegistry()
+        self.write_locks = {}
 
     def select_logger(self):
 
@@ -85,6 +88,31 @@ class SolarmanProxy:
 
         self.session_activity[writer] = time.monotonic()
 
+    def write_lock(self, writer):
+
+        if writer not in self.write_locks:
+            self.write_locks[writer] = asyncio.Lock()
+
+        return self.write_locks[writer]
+
+    async def send_cloud_frame(self, frame, writer):
+
+        async with self.write_lock(writer):
+
+            excluded = set()
+
+            if self.bridge is not None:
+                excluded = self.bridge.transactions.reserved_sequences(
+                    writer
+                )
+
+            raw = self.cloud_transactions.register(
+                writer, frame, excluded
+            )
+
+            writer.write(raw)
+            await writer.drain()
+
     async def relay(self, reader, writer,
                     direction, logger_writer):
 
@@ -97,10 +125,6 @@ class SolarmanProxy:
                 log.info("%s EOF", direction)
                 return
 
-            if direction == "CLOUD -> LOGGER":
-                writer.write(data)
-                await writer.drain()
-
             for frame in parser.feed(data):
 
                 log.info(
@@ -111,6 +135,14 @@ class SolarmanProxy:
                     len(frame["raw"]),
                     frame["sequence"]
                 )
+
+                if direction == "CLOUD -> LOGGER":
+
+                    await self.send_cloud_frame(
+                        frame, logger_writer
+                    )
+
+                    continue
 
                 if direction == "LOGGER -> CLOUD":
 
@@ -127,7 +159,11 @@ class SolarmanProxy:
                             )
                             continue
 
-                    writer.write(frame["raw"])
+                    raw = self.cloud_transactions.restore(
+                        logger_writer, frame
+                    )
+
+                    writer.write(raw)
                     await writer.drain()
 
                     if frame["control"] == 0x4210:
@@ -203,18 +239,6 @@ class SolarmanProxy:
             self.sessions.pop(peer, None)
             self.session_activity.pop(writer, None)
 
-            if self.bridge is not None:
-                pending = self.bridge.pending
-
-                if (
-                    pending is not None
-                    and pending["writer"] is writer
-                    and not pending["future"].done()
-                ):
-                    pending["future"].set_exception(
-                        ConnectionError("Logger disconnected")
-                    )
-
             for task in tasks:
                 task.cancel()
 
@@ -223,6 +247,12 @@ class SolarmanProxy:
                     *tasks,
                     return_exceptions=True
                 )
+
+            if self.bridge is not None:
+                self.bridge.remove_session(writer)
+
+            self.cloud_transactions.remove_session(writer)
+            self.write_locks.pop(writer, None)
 
             for stream in (writer, cloud_writer):
                 if stream is not None:

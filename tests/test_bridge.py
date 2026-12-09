@@ -160,6 +160,13 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
 
         self.bridge.remove_session(self.writer)
 
+        self.assertTrue(self.future.done())
+
+        with self.assertRaisesRegex(
+            ConnectionError, "Logger disconnected"
+        ):
+            self.future.result()
+
         self.assertIsNone(
             self.bridge.transactions.lookup(
                 self.writer, 187
