@@ -1,0 +1,22 @@
+services:
+  eachenergy2mqtt:
+    container_name: eachenergy2mqtt
+    image: python:3.12-alpine
+    restart: unless-stopped
+    network_mode: host
+    working_dir: /app
+    environment:
+      TZ: Europe/Rome
+      PYTHONUNBUFFERED: "1"
+      LISTEN_HOST: 192.168.1.50
+      LISTEN_PORT: "10000"
+      MODBUS_HOST: 127.0.0.1
+      MODBUS_PORT: "8899"
+      LOGGER_IP: 192.168.10.168
+      LOGGER_SERIAL: "3523724287"
+      CLOUD_HOST: access1.solarmanpv.com
+      CLOUD_PORT: "10000"
+    volumes:
+      - ./src:/app:ro
+      - /usr/share/zoneinfo/Europe/Rome:/etc/localtime:ro
+    command: ["python", "-u", "/app/main.py"]

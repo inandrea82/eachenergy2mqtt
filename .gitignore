@@ -1,0 +1,24 @@
+# Backup precedenti a Git
+backup/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+
+# Configurazioni riservate
+.env
+.env.*
+!.env.example
+secrets.yaml
+
+# Log e acquisizioni di rete
+*.log
+*.pcap
+*.pcapng
+
+# File temporanei
+*.tmp
+*.bak
+*.swp
