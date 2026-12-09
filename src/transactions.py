@@ -83,3 +83,19 @@ class TransactionRegistry:
     def remove_session(self, writer):
 
         self.sessions.pop(writer, None)
+
+    def allocate(self, writer, request, excluded=None):
+
+        unavailable = self.reserved_sequences(writer)
+        unavailable.update(excluded or ())
+
+        for sequence in range(256):
+
+            if sequence not in unavailable:
+                return self.reserve(
+                    writer, sequence, request
+                )
+
+        raise RuntimeError(
+            "No available transaction sequence"
+        )
