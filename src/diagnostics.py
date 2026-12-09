@@ -1,12 +1,18 @@
 import asyncio
 import logging
 import os
+import time
+import json
 
 from collections import Counter
 from dataclasses import dataclass, field
 
 from solarman import build_modbus_read, parse_frame
 from modbus import parse_read_request, extract_response
+from eachenergy import (
+    extract_native_response,
+    decode_eco_settings,
+)
 
 log = logging.getLogger("diagnostics")
 
@@ -66,14 +72,27 @@ class Diagnostics:
         if not 1 <= self.max_requests <= 32:
             raise ValueError("Invalid diagnostics request limit")
 
+        self.mode = os.getenv(
+            "DIAGNOSTICS_MODE", "modbus"
+        ).lower()
+
+        if self.mode not in (
+            "modbus", "eachenergy", "passive"
+        ):
+            raise ValueError("Invalid diagnostics mode")
+
+        self.native_complete = False
+        self.native_attempted = set()
+
         self.cursor = 0
         self.sessions = {}
         self.tasks = {}
         self.lock = asyncio.Lock()
 
         log.info(
-            "DIAGNOSTICS enabled=%s timeout=%s interval=%s",
-            self.enabled, self.timeout, self.interval
+            "DIAGNOSTICS enabled=%s mode=%s timeout=%s interval=%s",
+            self.enabled, self.mode,
+            self.timeout, self.interval
         )
 
     def stats(self, writer):
@@ -135,10 +154,17 @@ class Diagnostics:
             stats.acknowledgements
         )
 
-        if not self.enabled:
+        if not self.enabled or self.mode == "passive":
             return
 
-        if self.cursor >= len(MATRIX):
+        if self.mode == "eachenergy":
+            if self.native_complete:
+                return
+
+            if writer in self.native_attempted:
+                return
+
+        elif self.cursor >= len(MATRIX):
             return
 
         if stats.requests >= self.max_requests:
@@ -149,9 +175,96 @@ class Diagnostics:
         if task is not None and not task.done():
             return
 
-        self.tasks[writer] = asyncio.create_task(
-            self.run(writer)
-        )
+        if self.mode == "eachenergy":
+            self.tasks[writer] = asyncio.create_task(
+                self.run_native(writer)
+            )
+        else:
+            self.tasks[writer] = asyncio.create_task(
+                self.run(writer)
+            )
+
+    async def run_native(self, writer):
+        stats = self.stats(writer)
+
+        try:
+            async with self.lock:
+                await asyncio.sleep(self.interval)
+
+                if self.native_complete:
+                    return
+
+                if writer in self.native_attempted:
+                    return
+
+                if self.proxy.select_logger() is not writer:
+                    return
+
+                if self.proxy.bridge is None:
+                    return
+
+                self.native_attempted.add(writer)
+
+                stats.requests += 1
+                started = time.monotonic()
+
+                log.info(
+                    "DIAG NATIVE TEST parameter=0x00EB"
+                )
+
+                response = await self.proxy.bridge.execute_eco(
+                    expected_writer=writer,
+                    timeout=self.timeout
+                )
+
+                native = extract_native_response(
+                    parse_frame(response)
+                )
+
+                groups = decode_eco_settings(native)
+
+                stats.valid += 1
+                self.native_complete = True
+
+                log.info(
+                    "DIAG NATIVE SUCCESS parameter=0x00EB "
+                    "groups=%s latency=%.3fs",
+                    len(groups),
+                    time.monotonic() - started
+                )
+
+                log.info(
+                    "EACHENERGY ECO SETTINGS: %s",
+                    json.dumps(groups)
+                )
+
+        except asyncio.TimeoutError:
+            stats.timeouts += 1
+            self.native_complete = True
+
+            log.warning("DIAG NATIVE TIMEOUT")
+
+        except ConnectionError as exc:
+            stats.errors += 1
+
+            log.warning(
+                "DIAG NATIVE SESSION LOST: %s", exc
+            )
+
+        except asyncio.CancelledError:
+            log.info("DIAG NATIVE SESSION CANCELLED")
+            raise
+
+        except Exception as exc:
+            stats.errors += 1
+            self.native_complete = True
+
+            log.warning(
+                "DIAG NATIVE ERROR: %s", exc
+            )
+
+        finally:
+            self.summary(writer)
 
     async def run(self, writer):
         stats = self.stats(writer)
@@ -303,8 +416,12 @@ class Diagnostics:
             stats.unknown,
             stats.timeouts,
             stats.errors,
-            self.cursor,
-            len(MATRIX)
+            (
+                int(self.native_complete)
+                if self.mode == "eachenergy"
+                else self.cursor
+            ),
+            1 if self.mode == "eachenergy" else len(MATRIX)
         )
 
     async def remove_session(self, writer):
@@ -320,3 +437,4 @@ class Diagnostics:
 
         self.summary(writer)
         self.sessions.pop(writer, None)
+        self.native_attempted.discard(writer)

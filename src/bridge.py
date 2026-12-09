@@ -4,6 +4,12 @@ import logging
 from solarman import FrameParser, build_frame, MODBUS_RESPONSE
 from transactions import TransactionRegistry, TransactionState
 from modbus import parse_read_request, extract_response
+from eachenergy import (
+    build_solarman_eco_read,
+    extract_native_response,
+    decode_eco_settings,
+)
+from solarman import parse_frame
 
 log = logging.getLogger("bridge")
 
@@ -59,6 +65,41 @@ class ModbusBridge:
             )
             return True
 
+        if transaction.request.get("protocol") == "eachenergy":
+            try:
+                native = extract_native_response(frame)
+                decode_eco_settings(native)
+
+            except ValueError as exc:
+                log.warning(
+                    "EACHENERGY INVALID RESPONSE seq=%s: %s",
+                    sequence, exc
+                )
+
+                diagnostics = getattr(
+                    self.proxy, "diagnostics", None
+                )
+
+                if diagnostics is not None:
+                    diagnostics.unknown_response(
+                        logger_writer, sequence, frame
+                    )
+
+                return True
+
+            self.transactions.complete(
+                logger_writer, sequence
+            )
+
+            pending["future"].set_result(frame)
+
+            log.info(
+                "EACHENERGY RESPONSE seq=%s parameter=0x%04X",
+                sequence, native["parameter"]
+            )
+
+            return True
+
         rtu = extract_response(
             frame, transaction.request
         )
@@ -101,11 +142,37 @@ class ModbusBridge:
 
         self.transactions.remove_session(writer)
 
+    async def execute_eco(
+        self, expected_writer=None, timeout=None
+    ):
+        frame = parse_frame(
+            build_solarman_eco_read(
+                self.proxy.serial, 0
+            )
+        )
+
+        request = {
+            "protocol": "eachenergy",
+            "parameter": 0x00EB,
+        }
+
+        return await self._execute(
+            frame, request, expected_writer, timeout
+        )
+
     async def execute(
         self, frame, expected_writer=None, timeout=None
     ):
-
         request = parse_read_request(frame)
+
+        return await self._execute(
+            frame, request, expected_writer, timeout
+        )
+
+    async def _execute(
+        self, frame, request,
+        expected_writer=None, timeout=None
+    ):
 
         if frame["serial"] != self.proxy.serial:
             raise ValueError("Invalid logger serial")
@@ -165,14 +232,25 @@ class ModbusBridge:
                         "writer": writer,
                     }
 
-                    log.info(
-                        "MODBUS TX slave=%s fc=%s addr=%s count=%s seq=%s",
-                        request["slave"],
-                        request["function"],
-                        request["address"],
-                        request["count"],
-                        sequence
-                    )
+                    if request.get("protocol") == "eachenergy":
+                        log.info(
+                            "EACHENERGY TX parameter=0x%04X seq=%s",
+                            request["parameter"], sequence
+                        )
+
+                        log.info(
+                            "EACHENERGY RAW TX: %s",
+                            raw.hex(" ")
+                        )
+                    else:
+                        log.info(
+                            "MODBUS TX slave=%s fc=%s addr=%s count=%s seq=%s",
+                            request["slave"],
+                            request["function"],
+                            request["address"],
+                            request["count"],
+                            sequence
+                        )
 
                     writer.write(raw)
                     await writer.drain()

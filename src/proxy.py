@@ -131,6 +131,12 @@ class SolarmanProxy:
                 writer, frame, excluded
             )
 
+            if frame["control"] == 0x4510:
+                log.info(
+                    "CLOUD COMMAND RAW TX: %s",
+                    raw.hex(" ")
+                )
+
             writer.write(raw)
             await writer.drain()
 
@@ -184,13 +190,19 @@ class SolarmanProxy:
                             frame, logger_writer
                         ):
                             log.info(
-                                "MODBUS RESPONSE INTERCEPTED"
+                                "LOCAL RESPONSE INTERCEPTED"
                             )
                             continue
 
                     raw = self.cloud_transactions.restore(
                         logger_writer, frame
                     )
+
+                    if frame["control"] == 0x1510:
+                        log.info(
+                            "CLOUD COMMAND RAW RX: %s",
+                            raw.hex(" ")
+                        )
 
                     writer.write(raw)
 

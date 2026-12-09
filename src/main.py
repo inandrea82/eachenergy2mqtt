@@ -45,7 +45,7 @@ async def main():
         modbus_port
     )
 
-    log.info("EACHENERGY2MQTT v0.2.2-rc2")
+    log.info("EACHENERGY2MQTT v0.2.2-rc3")
     log.info("LISTEN: %s:%s", listen_host, listen_port)
     log.info("MODBUS: %s:%s", modbus_host, modbus_port)
     log.info(
