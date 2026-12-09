@@ -29,6 +29,25 @@ class SolarmanProxy:
         )
         self.diagnostics = Diagnostics(self)
 
+        self.final_ack_delay_enabled = (
+            os.getenv("FINAL_ACK_DELAY_ENABLED", "false").lower()
+            == "true"
+        )
+        self.final_ack_delay_seconds = float(
+            os.getenv("FINAL_ACK_DELAY_SECONDS", "30")
+        )
+
+        if not 0 <= self.final_ack_delay_seconds <= 120:
+            raise ValueError("Invalid final ACK delay")
+
+        self.final_ack_tasks = {}
+
+        log.info(
+            "FINAL ACK DELAY enabled=%s seconds=%.1f",
+            self.final_ack_delay_enabled,
+            self.final_ack_delay_seconds
+        )
+
     def select_logger(self):
 
         now = time.monotonic()
@@ -140,6 +159,71 @@ class SolarmanProxy:
             writer.write(raw)
             await writer.drain()
 
+    async def delayed_final_ack(self, frame, writer):
+
+        peer = writer.get_extra_info("peername")
+        started = time.monotonic()
+
+        try:
+            await asyncio.sleep(self.final_ack_delay_seconds)
+
+            if writer.is_closing():
+                log.warning("FINAL ACK ABORTED peer=%s", peer)
+                return
+
+            await self.send_cloud_frame(frame, writer)
+
+            self.diagnostics.cloud_frame(writer, frame)
+
+            log.info(
+                "FINAL ACK RELEASED peer=%s seq=0x%04X elapsed=%.3fs",
+                peer,
+                frame["sequence"],
+                time.monotonic() - started
+            )
+
+        except asyncio.CancelledError:
+            log.info(
+                "FINAL ACK CANCELLED peer=%s elapsed=%.3fs",
+                peer,
+                time.monotonic() - started
+            )
+            raise
+
+        except Exception as exc:
+            log.warning(
+                "FINAL ACK ERROR peer=%s error=%s",
+                peer, exc
+            )
+            writer.close()
+
+        finally:
+            pending = self.final_ack_tasks.get(writer, {})
+            pending.pop(frame["sequence"], None)
+
+    def defer_final_ack(self, frame, writer):
+
+        pending = self.final_ack_tasks.setdefault(writer, {})
+        sequence = frame["sequence"]
+
+        if sequence in pending:
+            log.info(
+                "FINAL ACK DUPLICATE seq=0x%04X",
+                sequence
+            )
+            return
+
+        log.info(
+            "FINAL ACK DEFERRED peer=%s seq=0x%04X delay=%.1fs",
+            writer.get_extra_info("peername"),
+            sequence,
+            self.final_ack_delay_seconds
+        )
+
+        pending[sequence] = asyncio.create_task(
+            self.delayed_final_ack(frame, writer)
+        )
+
     async def relay(self, reader, writer,
                     direction, logger_writer):
 
@@ -164,6 +248,14 @@ class SolarmanProxy:
                 )
 
                 if direction == "CLOUD -> LOGGER":
+
+                    if (
+                        self.final_ack_delay_enabled
+                        and frame["control"] == 0x1710
+                        and frame["serial"] == self.serial
+                    ):
+                        self.defer_final_ack(frame, logger_writer)
+                        continue
 
                     await self.send_cloud_frame(
                         frame, logger_writer
@@ -292,6 +384,19 @@ class SolarmanProxy:
             if tasks:
                 await asyncio.gather(
                     *tasks,
+                    return_exceptions=True
+                )
+
+            delayed = list(
+                self.final_ack_tasks.pop(writer, {}).values()
+            )
+
+            for task in delayed:
+                task.cancel()
+
+            if delayed:
+                await asyncio.gather(
+                    *delayed,
                     return_exceptions=True
                 )
 
