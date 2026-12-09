@@ -4,12 +4,20 @@ from dataclasses import dataclass
 
 from solarman import FrameParser
 from eachenergy import (
-    build_solarman_eco_read,
-    extract_native_response,
-    decode_eco_settings,
+    STATUS_SELECTOR,
+    build_solarman_query_read,
+    extract_query_response,
+    validate_query_selector,
 )
 
 log = logging.getLogger("native_client")
+
+
+class NativeTimeout(TimeoutError):
+
+    def __init__(self, phase):
+        super().__init__(f"Native {phase} timeout")
+        self.phase = phase
 
 
 @dataclass
@@ -18,6 +26,10 @@ class NativeStats:
     requests: int = 0
     valid: int = 0
     timeouts: int = 0
+    connect_timeouts: int = 0
+    write_timeouts: int = 0
+    response_timeouts: int = 0
+    stale_closures: int = 0
     errors: int = 0
     retries: int = 0
     unmatched: int = 0
@@ -63,7 +75,9 @@ class NativeClient:
         self.reader_task = None
 
         self.sequence = 0
+        self.consecutive_timeouts = 0
         self.pending = None
+        self.pending_selector = None
         self.lock = asyncio.Lock()
 
         self.stats = NativeStats()
@@ -90,6 +104,7 @@ class NativeClient:
         )
 
         self.sequence = 0
+        self.consecutive_timeouts = 0
         self.stats.connections += 1
 
         self.reader_task = asyncio.create_task(
@@ -119,6 +134,10 @@ class NativeClient:
                 future.cancel()
 
         self.pending = None
+        self.pending_selector = None
+
+        if writer is not None:
+            writer.close()
 
         if task is not None:
             task.cancel()
@@ -129,8 +148,6 @@ class NativeClient:
             )
 
         if writer is not None:
-            writer.close()
-
             try:
                 await asyncio.wait_for(
                     writer.wait_closed(),
@@ -231,8 +248,7 @@ class NativeClient:
             return
 
         try:
-            native = extract_native_response(frame)
-            groups = decode_eco_settings(native)
+            reading = extract_query_response(frame, self.pending_selector)
 
         except ValueError as exc:
 
@@ -246,27 +262,45 @@ class NativeClient:
 
             return
 
-        future.set_result(groups)
-
-    async def request_eco(self):
-
-        await self.connect()
-
-        self.sequence += 1
-        sequence = self.sequence
-
-        future = asyncio.get_running_loop().create_future()
-
-        self.pending = (sequence, future)
-
-        request = build_solarman_eco_read(
-            self.serial,
+        log.debug(
+            "NATIVE QUERY RESPONSE seq=%s selector=0x%02X payload=%s",
             sequence,
+            self.pending_selector,
+            frame["payload"].hex(" "),
         )
 
-        self.stats.requests += 1
+        future.set_result(reading)
+
+    async def request_status(self):
+        return await self.request_query(STATUS_SELECTOR)
+
+    async def request_query(self, selector):
+        validate_query_selector(selector)
+
+        # Record the operation that timed out, even if the transport changes
+        # state before the retry loop handles the exception.
+        phase = "connect"
+        future = None
 
         try:
+            await self.connect()
+
+            self.sequence += 1
+            sequence = self.sequence
+
+            future = asyncio.get_running_loop().create_future()
+
+            self.pending = (sequence, future)
+            self.pending_selector = selector
+
+            request = build_solarman_query_read(
+                self.serial,
+                sequence,
+                selector,
+            )
+
+            self.stats.requests += 1
+            phase = "write"
             self.writer.write(request)
 
             await asyncio.wait_for(
@@ -274,77 +308,121 @@ class NativeClient:
                 timeout=self.timeout,
             )
 
-            groups = await asyncio.wait_for(
+            phase = "response"
+            reading = await asyncio.wait_for(
                 future,
                 timeout=self.timeout,
             )
 
             self.stats.valid += 1
+            self.consecutive_timeouts = 0
 
-            return groups
+            return reading
+
+        except TimeoutError as exc:
+            raise NativeTimeout(phase) from exc
 
         finally:
 
             self.pending = None
+            self.pending_selector = None
 
-            if not future.done():
-                future.cancel()
-            elif not future.cancelled():
-                future.exception()
+            if future is not None:
+                if not future.done():
+                    future.cancel()
+                elif not future.cancelled():
+                    future.exception()
 
-    async def read_eco(self):
+    async def read_status(self):
+        return await self._read(self.request_status)
+
+    async def read_query(self, selector):
+        validate_query_selector(selector)
+        if selector == STATUS_SELECTOR:
+            return await self.read_status()
+
+        async def request():
+            return await self.request_query(selector)
+
+        return await self._read(request)
+
+    async def _read(self, request):
 
         async with self.lock:
 
-            for attempt in range(self.retries + 1):
+            try:
+                for attempt in range(self.retries + 1):
 
-                if attempt:
-                    self.stats.retries += 1
+                    if attempt:
+                        self.stats.retries += 1
 
-                delay = self.retry_delay
+                    delay = self.retry_delay
 
-                try:
-                    return await self.request_eco()
+                    try:
+                        return await request()
 
-                except asyncio.CancelledError:
-                    raise
+                    except NativeTimeout as exc:
 
-                except TimeoutError:
+                        self.stats.timeouts += 1
 
-                    self.stats.timeouts += 1
+                        if exc.phase == "connect":
+                            self.stats.connect_timeouts += 1
+                        elif exc.phase == "write":
+                            self.stats.write_timeouts += 1
+                        else:
+                            self.stats.response_timeouts += 1
 
-                    log.warning(
-                        "NATIVE TIMEOUT attempt=%s/%s",
-                        attempt + 1,
-                        self.retries + 1,
-                    )
+                        if exc.phase != "connect":
+                            self.consecutive_timeouts += 1
 
-                    if not self.connected:
+                        log.warning(
+                            "NATIVE TIMEOUT phase=%s attempt=%s/%s consecutive=%s",
+                            exc.phase,
+                            attempt + 1,
+                            self.retries + 1,
+                            self.consecutive_timeouts,
+                        )
+
+                        stale = (
+                            exc.phase != "connect"
+                            and self.consecutive_timeouts >= 3
+                        )
+
+                        if stale:
+                            self.stats.stale_closures += 1
+                            log.warning("NATIVE STALE CONNECTION - CLOSING")
+
+                        if stale or exc.phase == "connect" or not self.connected:
+                            await self.close()
+                            delay = self.reconnect_delay
+
+                    except ValueError as exc:
+
+                        self.stats.errors += 1
+
+                        log.warning(
+                            "NATIVE RESPONSE ERROR: %s", exc
+                        )
+
+                    except OSError as exc:
+
+                        self.stats.errors += 1
+
+                        log.warning(
+                            "NATIVE CONNECTION ERROR: %s",
+                            exc,
+                        )
+
                         await self.close()
+
                         delay = self.reconnect_delay
 
-                except ValueError as exc:
+                    if attempt < self.retries:
+                        await asyncio.sleep(delay)
 
-                    self.stats.errors += 1
+                return None
 
-                    log.warning(
-                        "NATIVE RESPONSE ERROR: %s", exc
-                    )
-
-                except OSError as exc:
-
-                    self.stats.errors += 1
-
-                    log.warning(
-                        "NATIVE CONNECTION ERROR: %s",
-                        exc,
-                    )
-
-                    await self.close()
-
-                    delay = self.reconnect_delay
-
-                if attempt < self.retries:
-                    await asyncio.sleep(delay)
-
-            return None
+            except asyncio.CancelledError:
+                # Cancellation may arrive during a request or a retry delay.
+                await self.close()
+                raise

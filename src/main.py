@@ -6,6 +6,8 @@ from proxy import SolarmanProxy
 from bridge import ModbusBridge
 from native_client import NativeClient
 from poller import NativePoller
+from mqtt_publisher import MqttConfig, MqttPublisher
+from version import __version__
 
 
 logging.basicConfig(
@@ -47,7 +49,7 @@ async def main():
         modbus_port
     )
 
-    log.info("EACHENERGY2MQTT v0.3.0-rc1")
+    log.info("EACHENERGY2MQTT v%s", __version__)
     log.info("LISTEN: %s:%s", listen_host, listen_port)
     log.info("MODBUS: %s:%s", modbus_host, modbus_port)
     log.info(
@@ -96,7 +98,7 @@ async def main():
         poller = NativePoller(
             client,
             interval=float(os.getenv(
-                "NATIVE_POLL_INTERVAL", "5"
+                "NATIVE_POLL_INTERVAL", "15"
             )),
             summary_interval=float(os.getenv(
                 "NATIVE_SUMMARY_INTERVAL", "60"
@@ -104,13 +106,23 @@ async def main():
         )
 
         log.info(
-            "NATIVE POLLING ENABLED %s:%s",
+            "NATIVE POLLING ENABLED %s:%s groups=status,pv,ac,grid,load",
             client.host,
             client.port,
         )
 
     else:
         log.info("NATIVE POLLING DISABLED")
+
+    publisher = None
+    try:
+        mqtt_config = MqttConfig.from_env()
+        if mqtt_config is not None and poller is not None:
+            publisher = MqttPublisher(poller, proxy.serial, mqtt_config)
+        elif mqtt_config is not None:
+            log.warning("MQTT DISABLED: native polling is required")
+    except ValueError:
+        log.error("MQTT DISABLED: invalid MQTT environment configuration")
 
     async with server, modbus_server:
 
@@ -129,6 +141,9 @@ async def main():
                 tasks.create_task(
                     poller.run()
                 )
+
+            if publisher is not None:
+                tasks.create_task(publisher.run())
 
 
 if __name__ == "__main__":

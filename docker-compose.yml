@@ -1,7 +1,8 @@
 services:
   eachenergy2mqtt:
     container_name: eachenergy2mqtt
-    image: python:3.12-alpine
+    build: .
+    image: eachenergy2mqtt:local
     restart: unless-stopped
     network_mode: host
     working_dir: /app
@@ -23,13 +24,22 @@ services:
       NATIVE_POLLING_ENABLED: "true"
       NATIVE_HOST: 192.168.10.168
       NATIVE_PORT: "8899"
-      NATIVE_POLL_INTERVAL: "5"
+      NATIVE_POLL_INTERVAL: "15"
       NATIVE_REQUEST_TIMEOUT: "3"
       NATIVE_REQUEST_RETRIES: "2"
       NATIVE_RETRY_DELAY: "2"
       NATIVE_RECONNECT_DELAY: "5"
       NATIVE_CONNECT_TIMEOUT: "3"
       NATIVE_SUMMARY_INTERVAL: "60"
+      MQTT_ENABLED: "true"
+      MQTT_HOST: ${MQTT_HOST:-192.168.1.10}
+      MQTT_PORT: ${MQTT_PORT:-1883}
+      MQTT_USERNAME: ${MQTT_USERNAME:-}
+      MQTT_PASSWORD: ${MQTT_PASSWORD:-}
+      MQTT_TOPIC_PREFIX: ${MQTT_TOPIC_PREFIX:-eachenergy2mqtt}
+      MQTT_DISCOVERY_PREFIX: ${MQTT_DISCOVERY_PREFIX:-homeassistant}
+      MQTT_STALE_AFTER: ${MQTT_STALE_AFTER:-60}
+      MQTT_TLS: ${MQTT_TLS:-false}
       MODBUS_DIAGNOSTICS_TIMEOUT: "15"
       MODBUS_DIAGNOSTICS_INTERVAL: "2"
       MODBUS_DIAGNOSTICS_MAX_SESSION_AGE: "30"
