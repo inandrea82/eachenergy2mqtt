@@ -39,5 +39,25 @@ The decoder is scoped to PHS6K-M1: only two PV inputs and one AC/grid phase. The
 
 Deployment on 2026-12-09 at 23:13 CET obtained matching real responses for all five selected groups in three complete cycles. Nighttime decoded PV power was zero, AC voltage 242.4-242.9V, frequency 50.01-50.02Hz, grid import/load 976-1011W. Nonzero PV/current scales and the physical sign convention still need device/app comparison. Subsequent logger network unavailability also prevented native TCP connections; this is not evidence that a different protocol command should be guessed.
 
-## Telemetry hypotheses (not validated register map)
+## Passive cloud telemetry profile (v0.4.0-rc3)
+
+The supported push is control4210 with633 payload bytes, current discriminator01, payload[15]=01, manufacturer EACHENERGY at37:53 and model PHS6K-M1 at53:69 (space padded). Other layouts are ignored. Bytes16:21 vary across captures and are not treated as a fixed signature. Outer delimiter/length/checksum/control/serial are validated before decoding. Historical discriminator81 is ignored even if newly received; it must not replace current values or postpone native reads.
+
+Offsets below are zero-based from the SOLARMAN payload, not the full frame and not the native7E frame. This is a scoped empirical profile, not a general SOLARMAN register map; physical interpretation remains provisional.
+
+| Group | Payload fields |
+| --- | --- |
+| Status | state79:81 unsigned BE16; inverter103:105 and heatsink105:107 signed BE16 /10 C |
+| PV | PV1 V115:117, A117:119, W119:121; PV2 V121:123, A123:125, W125:127; all unsigned BE16 /10. Sum only these two power fields |
+| AC | V214:216 unsigned BE16 /10, Hz216:218 unsigned BE16 /100, A218:220 signed BE16 /100 |
+| Grid | feed256:260 signed BE32 /10 W; normalized grid power reverses the sign |
+| Load | W449:453 signed BE32 /10; daily453:457 and total457:461 unsigned BE32 /1000 kWh |
+
+Cloud PV slots have6 bytes and16-bit power; native query34 slots have8 bytes and32-bit power. They must use separate decoders. No battery, SOC, settings or additional energy sensors are introduced.
+
+Measurement date is payload165:172: BE16 year, month/day/hour/minute/second. No timezone is encoded. Interpret using configurable CLOUD_TELEMETRY_TIMEZONE (Europe/Rome by default), convert to UTC, and keep receipt time separately. Invalid/future dates and ambiguous/nonexistent DST times are rejected. No automatic clock-offset correction is assumed. The examined08:25/08:26 pushes on2026-12-10 repeated sample08:23:36 and included older81 history. Their121/153s sample ages cannot justify postponing a30s native refresh, even though several values agree with nearby native readings. Receipt alone is evidence of communication, not of fresh measurements.
+
+Offline evidence: all73 historical frames passed the expected scope check (28 current decoded,45 historical rejected). Two current frames from the running rc2 logs also decoded. Nearby native readings matched grid2339W and load2781W/day5.319kWh/total107.258kWh; AC50.02Hz/1.61A matched, while voltage differed0.2V over6s. PV decoding gives268.0V/0.7A/192.7W and175.0V/1.4A/250.2W, consistent with daytime production and the observed power balance; synchronized physical validation is still required. Captures/identities remain outside Git; test fixtures are synthetic.
+
+## Earlier telemetry hypotheses (historical analysis, not a general register map)
 4210 payload 646 bytes in observed frames (646 may denote full frame length in logs; verify parser). First payload byte 01 current, 81 historical; internal timestamp must prevent stale overwrite. Big endian candidates: AC voltage /10, frequency /100, current /100, signed 32-bit inverter/grid power /10, energy Wh, temperatures /10. Morning examples 096e=241.4V,1386=49.98Hz,01e0=4.8A,00002d00=1152W,ffffda76=-961W,000055dc=2198W,03ce=974Wh,4ba3=19363Wh,1c37=7223Wh likely daily consumption,18e5=6373Wh likely daily purchase,0133=30.7C,00ab=17.1C,0fa2=400.2V. Later 25f4=971.6W,1522=541W,36a6=1399W,ffffdab2=-955W,6068=2468W. Evening examples 000013f8=5112Wh daily production,000015c1=5569Wh total,ffffd81e=-1021W grid,000027e2=1021W load candidate. 0032 twice likely max battery current 50A, NOT SOC; ff possible SOC unavailable sentinel. No offsets verified. Do not publish these as established sensors.

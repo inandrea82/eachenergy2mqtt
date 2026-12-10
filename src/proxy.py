@@ -22,6 +22,7 @@ class SolarmanProxy:
         self.sessions = {}
         self.session_activity = {}
         self.bridge = None
+        self.telemetry_observer = None
         self.cloud_transactions = CloudTransactionRegistry()
         self.write_locks = {}
         self.max_session_age = float(
@@ -305,6 +306,11 @@ class SolarmanProxy:
                     await writer.drain()
 
                     if frame["control"] == 0x4210:
+                        if self.telemetry_observer is not None:
+                            try:
+                                self.telemetry_observer(frame)
+                            except Exception:
+                                log.warning("TELEMETRY OBSERVER FAILED; cloud frame already forwarded")
                         log.info(
                             "TELEMETRY: %s",
                             frame["raw"].hex(" ")

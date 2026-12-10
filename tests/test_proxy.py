@@ -200,6 +200,28 @@ class ProxyTests(unittest.IsolatedAsyncioTestCase):
             0x06BB
         )
 
+    async def test_passive_observer_is_called_after_unchanged_cloud_forwarding(self):
+        frame = self.frame(0x4210)
+        seen = []
+        def observe(received):
+            self.assertEqual(self.cloud.data, [frame["raw"]])
+            seen.append(received)
+        self.proxy.telemetry_observer = observe
+        await self.relay([frame["raw"]], "LOGGER -> CLOUD")
+        self.assertEqual(seen, [frame])
+
+    async def test_passive_observer_failure_never_changes_telemetry_or_ack(self):
+        def failing_observer(frame):
+            raise RuntimeError("observer failed")
+        self.proxy.telemetry_observer = failing_observer
+        frames = [self.frame(0x4210, sequence) for sequence in (1, 2)]
+        with self.assertLogs("proxy", level="WARNING"):
+            await self.relay([f["raw"] for f in frames], "LOGGER -> CLOUD")
+        self.assertEqual(self.cloud.data, [f["raw"] for f in frames])
+        ack = self.frame(0x1210)
+        await self.relay([ack["raw"]], "CLOUD -> LOGGER")
+        self.assertEqual(self.logger.data, [ack["raw"]])
+
     async def test_cloud_sequence_excluded(self):
 
         await self.proxy.send_cloud_frame(

@@ -1,8 +1,8 @@
 """Read-only MQTT telemetry and Home Assistant discovery.
 
 Broker work runs independently from native polling and cloud forwarding.
-Only new, fresh readings update state topics. Retained diagnostics preserve
-last values without renewing Home Assistant's sensor expiration timer.
+Retained readings preserve last valid values. Logger connectivity and
+per-group timestamps expose freshness without hiding old measurements.
 """
 
 import asyncio
@@ -139,11 +139,12 @@ class MqttPublisher:
         self.device_id = f"eachenergy2mqtt_{self.serial}"
         self.base = f"{config.topic_prefix}/{self.serial}"
         self.availability_topic = f"{self.base}/availability"
+        self.logger_status_topic = f"{self.base}/logger/status"
         self.birth_topic = f"{config.discovery_prefix}/status"
         self.client_factory = client_factory or self._make_client
         self.refresh = asyncio.Event()
         self._sent_versions = {}
-        self._availability = {}
+        self._logger_status = None
 
     def _make_client(self):
         # Optional at import time: absent/broken MQTT dependencies must not
@@ -196,9 +197,6 @@ class MqttPublisher:
                 "availability_mode": "all", "enabled_by_default": sensor.enabled,
                 "origin": {"name": "eachenergy2mqtt", "sw_version": __version__},
             }
-            if not diagnostic_value:
-                payload["availability"].append({"topic": f"{self.base}/{sensor.group}/availability"})
-                payload["expire_after"] = self.config.stale_after
             if sensor.unit is not None:
                 payload["unit_of_measurement"] = sensor.unit
             if sensor.device_class is not None:
@@ -211,6 +209,26 @@ class MqttPublisher:
                 payload["options"] = [*INVERTER_STATES.values(), "unknown"]
             topic = f"{self.config.discovery_prefix}/sensor/{self.device_id}/{sensor.key}/config"
             yield topic, payload
+
+        yield f"{self.config.discovery_prefix}/sensor/{self.device_id}/logger_status/config", {
+            "name": "Stato connessione logger",
+            "unique_id": f"{self.device_id}_logger_status", "device": device,
+            "state_topic": self.logger_status_topic,
+            "device_class": "enum", "options": ["online", "offline"],
+            "entity_category": "diagnostic", "qos": 1,
+            "availability": [{"topic": self.availability_topic}],
+            "availability_mode": "all",
+            "origin": {"name": "eachenergy2mqtt", "sw_version": __version__},
+        }
+        yield f"{self.config.discovery_prefix}/sensor/{self.device_id}/last_reading/config", {
+            "name": "Data ultima lettura", "unique_id": f"{self.device_id}_last_reading",
+            "device": device, "state_topic": f"{self.base}/diagnostics",
+            "value_template": "{{ value_json['last_reading'] }}",
+            "device_class": "timestamp", "entity_category": "diagnostic", "qos": 1,
+            "json_attributes_topic": f"{self.base}/diagnostics",
+            "availability": [{"topic": self.availability_topic}], "availability_mode": "all",
+            "origin": {"name": "eachenergy2mqtt", "sw_version": __version__},
+        }
 
     async def _publish(self, client, topic, payload, retain=True):
         if not isinstance(payload, str):
@@ -231,27 +249,48 @@ class MqttPublisher:
             version = group.last_success_monotonic
             timestamp = group.last_success.isoformat() if group.last_success else None
             values = dict(group.value) if group.value is not None else None
-            age = time.monotonic() - version if version is not None else None
-            fresh = values is not None and timestamp is not None and age is not None and age < self.config.stale_after
-            if fresh and (force or self._sent_versions.get(name) != version):
+            source = group.source
+            received_at = group.received_at.isoformat() if group.received_at else None
+            valid = values is not None and timestamp is not None and version is not None
+            if valid and (force or self._sent_versions.get(name) != version):
                 await self._publish(client, f"{self.base}/{name}/state", {
                     "values": values, "last_success": timestamp,
-                }, retain=False)
+                    "source": source, "received_at": received_at,
+                })
                 self._sent_versions[name] = version
             age = time.monotonic() - version if version is not None else None
-            fresh = fresh and age < self.config.stale_after
-            available = "online" if fresh else "offline"
-            # Availability can expire even while a long native retry cycle is
-            # in progress; publishing does not wait for poll_once to finish.
-            if force or self._availability.get(name) != available:
-                await self._publish(client, f"{self.base}/{name}/availability", available)
-                self._availability[name] = available
             await self._publish(client, f"{self.base}/{name}/diagnostics", {
                 "last_success": timestamp,
                 "data_age": round(age, 1) if age is not None else None,
                 "last_valid_values": values,
                 "mapping_status": "provisional",
+                "source": source, "received_at": received_at,
             })
+
+        latest = self.poller.latest_group
+        await self._publish(client, f"{self.base}/diagnostics", {
+            "last_reading": latest.last_success.isoformat() if latest else None,
+            "source": latest.source if latest else None,
+            "received_at": latest.received_at.isoformat() if latest and latest.received_at else None,
+        })
+
+        # A recent valid response from any selected query proves that the
+        # logger is responding. A failed/stale group must not hide readings
+        # or override the evidence of a different successful query. Inspect
+        # current versions after broker awaits and concurrent native polling.
+        now = time.monotonic()
+        responding = any(
+            group.value is not None and group.last_success is not None
+            and group.last_success_monotonic is not None
+            and now - group.last_success_monotonic < self.config.stale_after
+            for group in self.poller.groups.values()
+        )
+        if self.poller.last_cloud_contact_monotonic is not None:
+            responding = responding or now - self.poller.last_cloud_contact_monotonic < self.config.stale_after
+        status = "online" if responding else "offline"
+        if force or status != self._logger_status:
+            await self._publish(client, self.logger_status_topic, status)
+            self._logger_status = status
 
     async def _listen(self, client):
         async for message in client.messages:
@@ -278,11 +317,14 @@ class MqttPublisher:
 
     async def _session(self, client):
         self._sent_versions.clear()
-        self._availability.clear()
+        self._logger_status = None
         self.refresh.clear()
         await self._publish(client, self.availability_topic, "offline")
+        await self._publish(client, self.logger_status_topic, "offline")
         for selector in self.poller.groups:
-            await self._publish(client, f"{self.base}/{QUERY_GROUPS[selector]}/availability", "offline")
+            # Remove retained rc1 group availability; discovery now uses only
+            # service availability and exposes logger state separately.
+            await self._publish(client, f"{self.base}/{QUERY_GROUPS[selector]}/availability", "")
         await client.subscribe(self.birth_topic, qos=1)
         try:
             async with asyncio.TaskGroup() as tasks:

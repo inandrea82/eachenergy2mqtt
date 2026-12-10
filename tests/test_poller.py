@@ -180,7 +180,7 @@ class GroupPollerTests(unittest.IsolatedAsyncioTestCase):
     async def test_default_selection_reads_five_groups_sequentially(self):
         client = GroupClient()
         poller = NativePoller(client)
-        self.assertEqual(poller.interval, 15)
+        self.assertEqual(poller.interval, 30)
         self.assertTrue(await poller.poll_once())
         self.assertEqual(client.selectors, [2, 0x34, 0x36, 9, 8])
         self.assertEqual(poller.successful_cycles, 1)

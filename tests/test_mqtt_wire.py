@@ -112,9 +112,13 @@ class MqttWireTests(unittest.TestCase):
                 return [p for p in peer.publications if p[0].endswith("/state")]
             try:
                 await until(lambda: len(states()) == 5)
-                self.assertEqual(len(configs()), 29)
+                self.assertEqual(len(configs()), 31)
                 self.assertTrue(all(qos == 1 and retain for _, _, qos, retain in configs()))
-                self.assertTrue(all(qos == 1 and not retain for _, _, qos, retain in states()))
+                self.assertTrue(all(qos == 1 and retain for _, _, qos, retain in states()))
+                for _, payload, _, _ in configs():
+                    config = json.loads(payload)
+                    self.assertNotIn("expire_after", config)
+                    self.assertEqual(config["availability"], [{"topic": publisher.availability_topic}])
                 self.assertEqual(peer.subscriptions, ["homeassistant/status"])
                 self.assertEqual(peer.connect[:7], b"\x00\x04MQTT\x04")
                 # Clean session + will present + QoS1 will + retained will.
@@ -133,7 +137,7 @@ class MqttWireTests(unittest.TestCase):
                     writer.write(packet(0x30, mqtt_string("homeassistant/status") + b"online"))
                     await writer.drain()
                 await until(lambda: len(states()) == 10)
-                self.assertEqual(len(configs()), 58)
+                self.assertEqual(len(configs()), 62)
                 task.cancel()
                 with self.assertRaises(asyncio.CancelledError):
                     await task

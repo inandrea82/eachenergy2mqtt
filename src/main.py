@@ -8,6 +8,7 @@ from native_client import NativeClient
 from poller import NativePoller
 from mqtt_publisher import MqttConfig, MqttPublisher
 from version import __version__
+from cloud_telemetry import CloudTelemetry
 
 
 logging.basicConfig(
@@ -98,7 +99,7 @@ async def main():
         poller = NativePoller(
             client,
             interval=float(os.getenv(
-                "NATIVE_POLL_INTERVAL", "15"
+                "NATIVE_POLL_INTERVAL", "30"
             )),
             summary_interval=float(os.getenv(
                 "NATIVE_SUMMARY_INTERVAL", "60"
@@ -113,6 +114,17 @@ async def main():
 
     else:
         log.info("NATIVE POLLING DISABLED")
+
+    cloud_telemetry = None
+    if poller is not None and os.getenv("CLOUD_TELEMETRY_ENABLED", "false").lower() == "true":
+        try:
+            cloud_telemetry = CloudTelemetry(
+                proxy.serial, poller.accept_cloud_reading,
+                timezone_name=os.getenv("CLOUD_TELEMETRY_TIMEZONE", "Europe/Rome"),
+            )
+            proxy.telemetry_observer = cloud_telemetry.offer
+        except (ValueError, KeyError):
+            log.error("CLOUD TELEMETRY DISABLED: invalid timezone configuration")
 
     publisher = None
     try:
@@ -144,6 +156,8 @@ async def main():
 
             if publisher is not None:
                 tasks.create_task(publisher.run())
+            if cloud_telemetry is not None:
+                tasks.create_task(cloud_telemetry.run())
 
 
 if __name__ == "__main__":

@@ -18,6 +18,11 @@ class PollGroup:
     successful_reads: int = 0
     failed_reads: int = 0
     consecutive_failures: int = 0
+    source: str | None = None
+    received_at: datetime | None = None
+    cloud_updates: int = 0
+    skipped_reads: int = 0
+    next_poll_monotonic: float | None = None
 
     @property
     def data_age(self):
@@ -31,7 +36,7 @@ class NativePoller:
     def __init__(
         self,
         client,
-        interval=15.0,
+        interval=30.0,
         summary_interval=60.0,
         selectors=None,
     ):
@@ -59,6 +64,47 @@ class NativePoller:
         self.failed_cycles = 0
         self.partial_cycles = 0
         self.consecutive_failures = 0
+        self.last_cloud_contact_monotonic = None
+
+    @property
+    def latest_group(self):
+        return max((g for g in self.groups.values() if g.last_success is not None),
+                   key=lambda g: g.last_success, default=None)
+
+    @property
+    def last_reading(self):
+        group = self.latest_group
+        return group.last_success if group else None
+
+    def _combined_freshness(self):
+        if all(g.last_success_monotonic is not None for g in self.groups.values()):
+            self.last_success = min(g.last_success for g in self.groups.values())
+            self.last_success_monotonic = min(g.last_success_monotonic for g in self.groups.values())
+
+    def accept_cloud_reading(self, reading):
+        self.last_cloud_contact_monotonic = reading.received_monotonic
+        updated = 0
+        for selector, values in reading.groups.items():
+            group = self.groups.get(selector)
+            if group is None or (group.last_success is not None
+                                 and reading.measured_at <= group.last_success):
+                continue
+            group.value = dict(values)
+            group.last_success = reading.measured_at
+            # Old cloud samples retain their true age. Repeated receipt is
+            # evidence of connectivity, never a new measurement timestamp.
+            group.last_success_monotonic = reading.received_monotonic - max(
+                0, (reading.received_at - reading.measured_at).total_seconds(),
+            )
+            group.received_at = reading.received_at
+            group.source = "cloud"
+            group.next_poll_monotonic = group.last_success_monotonic + self.interval
+            group.cloud_updates += 1
+            group.consecutive_failures = 0
+            self.last_value = {**(self.last_value or {}), **group.value}
+            updated += 1
+        self._combined_freshness()
+        return updated
 
     @property
     def data_age(self):
@@ -71,13 +117,21 @@ class NativePoller:
             - self.last_success_monotonic
         )
 
-    async def poll_once(self):
+    async def poll_once(self, due_only=False):
 
         self.cycles += 1
         started = time.monotonic()
 
         succeeded = 0
+        skipped = 0
         for selector, group in self.groups.items():
+            # Recheck just before each query: a cloud push may have arrived
+            # while a previous native request was awaiting its response.
+            if (due_only and group.value is not None and group.next_poll_monotonic is not None
+                    and time.monotonic() < group.next_poll_monotonic):
+                group.skipped_reads += 1
+                skipped += 1
+                continue
             query_started = time.monotonic()
             reading = await self.client.read_query(selector)
             if reading is None:
@@ -93,6 +147,11 @@ class NativePoller:
             group.value = dict(reading)
             group.last_success = datetime.now(timezone.utc)
             group.last_success_monotonic = time.monotonic()
+            group.source = "native"
+            group.received_at = group.last_success
+            # Keep healthy native groups together in a single 30s cycle;
+            # variable reply latency must not split them into five cycles.
+            group.next_poll_monotonic = started + self.interval
             group.successful_reads += 1
             group.consecutive_failures = 0
             self.last_value = {**(self.last_value or {}), **group.value}
@@ -105,26 +164,22 @@ class NativePoller:
 
         # Combined freshness is that of the oldest group, and stays unknown
         # while any selected group has never returned a valid reading.
-        if all(g.last_success_monotonic is not None for g in self.groups.values()):
-            self.last_success = min(g.last_success for g in self.groups.values())
-            self.last_success_monotonic = min(
-                g.last_success_monotonic for g in self.groups.values()
-            )
+        self._combined_freshness()
 
-        complete = succeeded == len(self.groups)
+        complete = succeeded + skipped == len(self.groups)
         if complete:
             self.successful_cycles += 1
             self.consecutive_failures = 0
         else:
             self.failed_cycles += 1
             self.consecutive_failures += 1
-            if succeeded:
+            if succeeded or skipped:
                 self.partial_cycles += 1
 
         log.info(
-            "POLL CYCLE %s groups=%s/%s latency=%.3fs",
+            "POLL CYCLE %s groups=%s/%s skipped=%s latency=%.3fs",
             "SUCCESS" if complete else "PARTIAL" if succeeded else "FAILED",
-            succeeded, len(self.groups), time.monotonic() - started,
+            succeeded + skipped, len(self.groups), skipped, time.monotonic() - started,
         )
         return complete
 
@@ -156,6 +211,10 @@ class NativePoller:
                     "successful_reads": group.successful_reads,
                     "failed_reads": group.failed_reads,
                     "consecutive_failures": group.consecutive_failures,
+                    "source": group.source,
+                    "received_at": group.received_at.isoformat() if group.received_at else None,
+                    "cloud_updates": group.cloud_updates,
+                    "skipped_reads": group.skipped_reads,
                 }
                 for selector, group in self.groups.items()
             },
@@ -176,7 +235,7 @@ class NativePoller:
 
                 started = time.monotonic()
 
-                success = await self.poll_once()
+                success = await self.poll_once(due_only=True)
 
                 now = time.monotonic()
 
@@ -192,6 +251,12 @@ class NativePoller:
                 elapsed = time.monotonic() - started
 
                 delay = max(0, self.interval - elapsed)
+                if success and all(g.next_poll_monotonic is not None for g in self.groups.values()):
+                    # Earliest group deadline wins. Fresh cloud values push
+                    # only covered groups' deadlines; missing/stale groups
+                    # retain native fallback instead of stalling all queries.
+                    delay = max(0, min(g.next_poll_monotonic
+                                       for g in self.groups.values()) - time.monotonic())
 
                 if not success:
                     # Exhausted retries must not lead to an immediate new cycle.
