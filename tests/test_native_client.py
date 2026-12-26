@@ -333,7 +333,7 @@ class NativeClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.requests), 1)
 
     async def test_unsupported_selectors_never_open_socket(self):
-        for selector in (1, 3, 0x0A, 0xB0, 0xB1, 0xB5, 0xEB, None, True):
+        for selector in (4, 0x36, 0x0B, 0xB4, 0xB7, 0xB5, 0xEB, None, True):
             with self.subTest(selector=selector):
                 with self.assertRaises(ValueError):
                     await self.client.read_query(selector)
@@ -350,7 +350,7 @@ class NativeClientTests(unittest.IsolatedAsyncioTestCase):
         poller = NativePoller(self.client)
         self.assertTrue(await poller.poll_once())
         self.assertEqual([frame["payload"][21] for frame in self.request_frames],
-                         [2, 0x34, 0x36, 9, 8])
+                         [2, 0x34, 0x06, 9, 8])
         self.assertEqual(self.connections, 1)
         self.assertEqual(self.client.stats.valid, 5)
         previous = poller.groups[0x34]

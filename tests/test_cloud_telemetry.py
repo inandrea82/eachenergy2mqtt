@@ -22,7 +22,7 @@ EXPECTED = {
     2: {"state": "running", "state_raw": 1, "inverter_temperature": 29.6, "heatsink_temperature": 14.2},
     0x34: {"pv1_voltage": 268.0, "pv1_current": 0.7, "pv1_power": 192.7,
            "pv2_voltage": 175.0, "pv2_current": 1.4, "pv2_power": 250.2, "pv_power": 442.9},
-    0x36: {"ac_voltage": 240.0, "grid_frequency": 50.02, "ac_current": 1.61},
+    0x06: {"ac_voltage": 240.0, "grid_frequency": 50.02, "ac_current": 1.61},
     9: {"grid_power": 2339.0, "grid_feed_power": -2339.0},
     8: {"load_power": 2781.0, "load_energy_today": 5.319, "load_energy_total": 107.258},
 }
@@ -79,7 +79,7 @@ class CloudDecoderTests(unittest.TestCase):
         self.assertEqual(groups[2]["state"], "unknown")
         self.assertEqual(groups[2]["state_raw"], 123)
         self.assertEqual(groups[2]["inverter_temperature"], -2.5)
-        self.assertEqual(groups[0x36]["ac_current"], -1.61)
+        self.assertEqual(groups[0x06]["ac_current"], -1.61)
         self.assertEqual(groups[9]["grid_power"], -1234)
         self.assertEqual(groups[8]["load_power"], -50)
 
@@ -131,7 +131,7 @@ class CloudIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.poller.poll_once(due_only=True))
         self.assertEqual(self.native.selectors, [])
         client = FakeMqtt()
-        publisher = MqttPublisher(self.poller, SERIAL, MqttConfig("broker"))
+        publisher = MqttPublisher(self.poller.store, SERIAL, MqttConfig("broker"))
         await publisher.publish_snapshot(client)
         states = [json.loads(p) for t, p, _ in client.published if t.endswith("/state")]
         self.assertEqual(len(states), 5)
@@ -146,7 +146,7 @@ class CloudIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.poller.accept_cloud_reading(reading)
         self.assertGreaterEqual(self.poller.groups[2].data_age, 121)
         self.assertTrue(await self.poller.poll_once(due_only=True))
-        self.assertEqual(self.native.selectors, [2, 0x34, 0x36, 9, 8])
+        self.assertEqual(self.native.selectors, [2, 0x34, 0x06, 9, 8])
         self.assertTrue(all(g.source == "native" for g in self.poller.groups.values()))
 
     async def test_duplicates_and_out_of_order_cloud_never_reset_measurement_age(self):
@@ -172,7 +172,7 @@ class CloudIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_partial_cloud_coverage_only_defers_covered_query(self):
         self.poller.accept_cloud_reading(self.reading(groups={9: EXPECTED[9]}))
         await self.poller.poll_once(due_only=True)
-        self.assertEqual(self.native.selectors, [2, 0x34, 0x36, 8])
+        self.assertEqual(self.native.selectors, [2, 0x34, 0x06, 8])
         self.assertEqual(self.poller.groups[9].source, "cloud")
         self.assertEqual(self.poller.groups[9].skipped_reads, 1)
 
@@ -262,7 +262,7 @@ class CloudIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 patch("poller.asyncio.sleep", sleep):
             with self.assertRaises(asyncio.CancelledError):
                 await self.poller.run()
-        self.assertEqual(self.native.selectors, [2, 0x34, 0x36, 9, 8] * 2)
+        self.assertEqual(self.native.selectors, [2, 0x34, 0x06, 9, 8] * 2)
         for delay in sleeps:
             self.assertAlmostEqual(delay, 29.5)
 
@@ -278,7 +278,7 @@ class CloudIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_old_push_proves_connectivity_without_making_values_recent(self):
         self.poller.accept_cloud_reading(self.reading(age=121))
         client = FakeMqtt()
-        publisher = MqttPublisher(self.poller, SERIAL, MqttConfig("broker"))
+        publisher = MqttPublisher(self.poller.store, SERIAL, MqttConfig("broker"))
         await publisher.publish_snapshot(client)
         status = next(p for t, p, _ in client.published if t == publisher.logger_status_topic)
         self.assertEqual(status, "online")

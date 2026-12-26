@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, patch
 
 from native_client import NativeStats
 from poller import NativePoller
+from telemetry import TelemetryStore
 from test_inverter_status import STATUS_READING
 from test_electrical_queries import EXPECTED
 
@@ -47,6 +48,19 @@ class NativePollerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.poller.last_value)
         self.assertIsNone(self.poller.data_age)
         self.assertEqual(self.poller.cycles, 0)
+
+    async def test_native_reads_update_an_independently_owned_store(self):
+        store = TelemetryStore(selectors=(0x02,))
+        poller = NativePoller(self.client, store=store)
+        self.assertTrue(await poller.poll_once())
+        self.assertEqual(store.groups[0x02].value, STATUS_READING)
+        self.assertEqual(store.groups[0x02].source, "native")
+        self.assertEqual(store.last_reading, poller.last_success)
+        self.assertEqual(store.last_value, STATUS_READING)
+
+    def test_shared_store_selection_cannot_be_overridden_by_poller(self):
+        with self.assertRaises(ValueError):
+            NativePoller(self.client, selectors=(0x02,), store=TelemetryStore())
 
     async def test_success(self):
 
@@ -182,7 +196,7 @@ class GroupPollerTests(unittest.IsolatedAsyncioTestCase):
         poller = NativePoller(client)
         self.assertEqual(poller.interval, 30)
         self.assertTrue(await poller.poll_once())
-        self.assertEqual(client.selectors, [2, 0x34, 0x36, 9, 8])
+        self.assertEqual(client.selectors, [2, 0x34, 0x06, 9, 8])
         self.assertEqual(poller.successful_cycles, 1)
         self.assertEqual(poller.last_value["pv_power"], 870.1)
         self.assertEqual(poller.last_value["state_raw"], 1)
@@ -261,7 +275,7 @@ class GroupPollerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(g.failed_reads == 1 for g in poller.groups.values()))
 
     async def test_invalid_empty_duplicate_or_unselected_queries(self):
-        for selectors in ((), (2, 2), (3,), (1,), (0xB0,)):
+        for selectors in ((), (2, 2), (4,), (0x36,), (0xB4,)):
             with self.subTest(selectors=selectors):
                 with self.assertRaises(ValueError):
                     NativePoller(GroupClient(), selectors=selectors)

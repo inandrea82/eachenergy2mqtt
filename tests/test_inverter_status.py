@@ -130,7 +130,10 @@ class InverterStatusTests(unittest.TestCase):
         body = body[:2] + struct.pack(">H", len(body) - 4) + body[4:]
         native = b"\x7e" + body + struct.pack(">H", crc16(body))
         self.assertEqual(
-            extract_status_response(response_frame(native)), STATUS_READING
+            extract_status_response(response_frame(native)),
+            {**STATUS_READING, "output_limit": 0, "iso": 0, "warning_code": 0,
+             "error_code": 0, "output_limited": 0, "export_limited": 0,
+             "export_limit": 0, "power_factor": 0, "generation_hours": 0, "gfci_rms": 0}
         )
 
     def test_rejects_short_logger_response_and_wrong_outer_control(self):

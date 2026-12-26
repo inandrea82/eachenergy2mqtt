@@ -1,5 +1,5 @@
 # eachenergy2mqtt
-Experimental transparent SOLARMAN cloud proxy and local native EACHENERGY reader with MQTT/Home Assistant discovery. Inverter PHS6K-M1, logger LSW5BLE. Python 3.12, asyncio, Docker Compose. Working candidate v0.4.0-rc3 on feature/native-polling. See [MQTT configuration and freshness](docs/MQTT.md) and the protocol/development notes for experimental evidence and limitations.
+Experimental transparent SOLARMAN cloud proxy and local native EACHENERGY reader with MQTT/Home Assistant discovery. Inverter PHS6K-M1, logger LSW5BLE. Python 3.12, asyncio, Docker Compose. Working candidate v0.4.0-rc6 on feature/native-polling. See the [extended polling schedule](POLLING.md) for the current single-phase profile. See [MQTT configuration and freshness](docs/MQTT.md) and the protocol/development notes for experimental evidence and limitations.
 
 ## Tests on homeserver
 ```sh

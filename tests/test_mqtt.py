@@ -96,7 +96,7 @@ class MqttPublisherTests(unittest.IsolatedAsyncioTestCase):
         self.config = MqttConfig("broker", update_interval=0.01,
                                  timeout=0.1, reconnect_delay=0.01)
         self.client = FakeMqtt()
-        self.publisher = MqttPublisher(self.poller, 123456, self.config,
+        self.publisher = MqttPublisher(self.poller.store, 123456, self.config,
                                        client_factory=lambda: self.client)
         self.tasks = []
 
@@ -143,7 +143,7 @@ class MqttPublisherTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(descriptors["pv_last_success"]["device_class"], "timestamp")
 
     def test_identity_survives_topic_prefix_change(self):
-        other = MqttPublisher(self.poller, 123456,
+        other = MqttPublisher(self.poller.store, 123456,
                               replace(self.config, topic_prefix="another", discovery_prefix="ha"))
         self.assertEqual({p["unique_id"] for _, p in self.publisher.discovery_messages()},
                          {p["unique_id"] for _, p in other.discovery_messages()})
@@ -186,7 +186,7 @@ class MqttPublisherTests(unittest.IsolatedAsyncioTestCase):
         for topic, payload, options in self.messages("/state"):
             name = topic.split("/")[-2]
             original = next(g for s, g in self.poller.groups.items()
-                            if {2: "status", 0x34: "pv", 0x36: "ac", 9: "grid", 8: "load"}[s] == name)
+                            if {2: "status", 0x34: "pv", 0x06: "ac", 9: "grid", 8: "load"}[s] == name)
             self.assertEqual(json.loads(payload), {
                 "values": original.value, "last_success": original.last_success.isoformat(),
                 "source": original.source, "received_at": original.received_at.isoformat(),
@@ -260,7 +260,7 @@ class MqttPublisherTests(unittest.IsolatedAsyncioTestCase):
     async def test_age_is_rechecked_after_slow_broker_publish(self):
         poller = NativePoller(self.native, selectors=(2,))
         await poller.poll_once()
-        publisher = MqttPublisher(poller, 1, self.config)
+        publisher = MqttPublisher(poller.store, 1, self.config)
         group = poller.groups[2]
         clock = SimpleNamespace(now=group.last_success_monotonic)
         def delayed_publish(topic, payload):
@@ -272,7 +272,7 @@ class MqttPublisherTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.messages("/logger/status")[-1][1], "offline")
 
     async def test_discovery_disabled_keeps_telemetry_enabled(self):
-        publisher = MqttPublisher(self.poller, 1, replace(self.config, discovery_enabled=False))
+        publisher = MqttPublisher(self.poller.store, 1, replace(self.config, discovery_enabled=False))
         await publisher.publish_discovery(self.client)
         self.assertEqual(self.client.published, [])
         await self.poller.poll_once()

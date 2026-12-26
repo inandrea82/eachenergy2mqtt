@@ -25,11 +25,21 @@ STATUS_REQUEST_HEADER = b"\x02" + bytes(14)
 QUERY_GROUPS = {
     0x02: "status",
     0x34: "pv",
-    0x36: "ac",
+    0x06: "ac",
     0x09: "grid",
     0x08: "load",
 }
-QUERY_DATA_LENGTHS = {0x02: 28, 0x34: 16, 0x36: 6, 0x09: 4, 0x08: 48}
+BASE_SELECTORS = tuple(QUERY_GROUPS)
+# Read-only field map: patsch29/ha-eachenergy @ 253a2ff, checked on PHS6K-M1.
+# 0xB5 (backup) returns a different selector on this device. Do not poll it.
+QUERY_GROUPS.update({
+    0x03: "production", 0x0A: "import", 0xB0: "battery",
+    0xB1: "battery_energy", 0x07: "ac_power", 0xB3: "backup",
+    0xD1: "hardware", 0xB6: "cells", 0x05: "equipment", 0xB2: "battery_info", 0x01: "inverter",
+})
+QUERY_DATA_LENGTHS = {0xD1: 34, 0x07: 20, 0xB3: 16, 0xB6: 22, 0x05: 16, 0xB2: 30,
+                      0x01: 58, 0x03: 26, 0x0A: 48, 0xB0: 20, 0xB1: 20,
+                      0x02: 28, 0x34: 16, 0x06: 6, 0x09: 4, 0x08: 48}
 
 INVERTER_STATES = {
     0: "ready",
@@ -52,7 +62,7 @@ def validate_query_selector(selector):
 
 
 def build_read_query(selector):
-    # Only the five selected read queries; no function/write-data argument.
+    # Only the selected read queries; no function/write-data argument.
     validate_query_selector(selector)
     body = struct.pack(
         ">HHBB", DEVICE_ADDRESS, 2, STATUS_QUERY, selector
@@ -128,6 +138,129 @@ def extract_query_response(frame, selector):
 
     # All offsets are zero-based from 7E. Layout: PHS6K-M1, two PV inputs
     # and one AC phase. Do not sum unused third-phase/MPPT slots.
+    # Each Energy protocol 2.7.6.2. The manual counts bytes from 1.
+    # B6 on PHS6K-M1 ends at byte 29 before the CRC (PDF pp. 116-117).
+    def uint(offset, size=2):
+        return int.from_bytes(raw[offset:offset+size], "big")
+
+    def version(offset):
+        return f"{raw[offset]}.{raw[offset+1]}"
+
+    if selector == 0x07:
+        return {
+            "ac_apparent_power": field(7, 4, 10),
+            "ac_active_power": field(11, 4, 10),
+            "ac_reactive_power": field(15, 4, 10, signed=True),
+            "ac_grid_power": field(19, 4, 10),
+            "actual_export_power": field(23, 4, 10, signed=True),
+        }
+    if selector == 0xB3:
+        return {
+            "backup_voltage": field(7, 2, 10),
+            "backup_frequency": field(9, 2, 100),
+            "backup_current": field(11, 2, 100),
+            "backup_power": uint(13, 4),
+            "storage_warning_code": uint(17, 4),
+            "parallel_mode": raw[21],
+        }
+    if selector == 0xD1:
+        return {
+            "power_hardware": raw[7:17].split(b"\0")[0].decode("ascii").strip(),
+            "control_hardware_raw": uint(25) if uint(25) not in (255, 65535) else None,
+            "backup_type": {0: "UPS", 1: "EPS"}.get(uint(27), "unknown"),
+            "secondary_warning": uint(29, 4), "hardware_raw": uint(33),
+            "bus_raw": uint(35),
+        }
+    if selector == 0x05:
+        return {
+            "safety_version": version(9), "can_version": version(11),
+            "language_version": version(13), "module_count": uint(15),
+            "generator_enabled": raw[18], "strings_enabled": raw[19],
+            "operating_mode": {0: "hybrid", 1: "ac_coupled", 2: "backup"}.get(raw[20], "unknown"),
+            "bus_voltage": field(21, 2, 10),
+        }
+    if selector == 0xB2:
+        return {
+            "battery_capacity": uint(7) or None, "battery_cell_count": uint(9) or None,
+            "battery_modules": uint(11) or None, "cells_per_module": uint(13) or None,
+            "battery_rated_voltage": uint(15) or None,
+            "battery_hardware": version(17) if uint(17) else None,
+            "battery_firmware": version(19) if uint(19) else None,
+            "battery_vendor": raw[21:37].split(b"\0")[0].decode("ascii").strip() or None,
+        }
+    if selector == 0xB6:
+        cells = uint(7) > 0 and uint(9) > 0 and uint(7) < 65535
+        return {
+            "cell_voltage_max": field(7, 2, 1000) if cells else None,
+            "cell_voltage_min": field(9, 2, 1000) if cells else None,
+            "cell_voltage_max_id": uint(11) if cells else None,
+            "cell_voltage_min_id": uint(13) if cells else None,
+            # The manual does not specify whether -100 precedes scaling.
+            "cell_temp_max_raw": uint(15) if cells else None,
+            "cell_temp_min_raw": uint(17) if cells else None,
+            "cell_temp_max_id": uint(19) if cells else None,
+            "cell_temp_min_id": uint(21) if cells else None,
+            "cluster_mask": uint(23), "cluster_count": uint(23).bit_count(),
+            "battery_error_extended": uint(25), "battery_update_state": raw[27],
+            "battery_update_percent": raw[28] if raw[28] <= 100 else None,
+        }
+    if selector == 0x01:
+        def text(offset):
+            return raw[offset:offset+16].split(b"\0")[0].decode("ascii").strip()
+        return {
+            "manufacturer": text(7), "inverter_model": text(23),
+            "inverter_serial": text(39), "firmware_raw": raw[56:58].hex(),
+            "machine_type": f"0x{raw[55]:02X}", "inverter_firmware": version(56),
+            "communication_version": version(58), "safety_standard": uint(60),
+            "rated_power": field(62, 2), "pv_count": raw[64],
+        }
+    if selector == 0x03:
+        return {
+            "dci": field(7, 2, signed=True),
+            "grid_export_today": field(9, 4, 1000),
+            "grid_export_total": field(17, 4, 1000),
+            "pv_energy_today": field(25, 4, 1000),
+            "pv_energy_total": field(29, 4, 1000),
+        }
+    if selector == 0x0A:
+        return {
+            **({"monitor_power": field(55, 4, 10)} if len(raw) >= 61 else {}),
+            "grid_import_power": field(43, 4, 10, signed=True),
+            "grid_import_today": field(47, 4, 1000),
+            "grid_import_total": field(51, 4, 1000),
+        }
+    if selector == 0xB0:
+        state = int.from_bytes(raw[7:9], "big")
+        soc, voltage, soh = field(9, 2), field(11, 2), field(25, 2)
+        # Standby with SOC=255 and zero voltage has no live BMS sample.
+        available = voltage > 0 and voltage != 65535 and (state & 7) < 4
+        return {
+            "battery_state_raw": state,
+            "battery_charge_request": (state >> 3) & 3,
+            "battery_error": uint(19), "battery_alarm": uint(21),
+            "battery_protection": uint(23),
+            **({
+                "charge_cutoff": field(27, 2, 10) or None,
+                "discharge_cutoff": field(29, 2, 10) or None,
+                "battery_model_code": uint(31),
+            } if len(raw) >= 35 else {}),
+            "battery_state": {0: "sleep", 1: "charging", 2: "discharging",
+                              3: "idle"}.get(state & 7, "no_battery"),
+            "battery_soc": soc if available and soc <= 100 else None,
+            "battery_soh": soh if available and soh <= 100 else None,
+            "battery_voltage": voltage if available else None,
+            "battery_temperature": field(13, 2, 10, signed=True) if available else None,
+            "battery_current": field(15, 2, 10, signed=True) if available else None,
+            "battery_cycles": field(17, 2) if available else None,
+        }
+    if selector == 0xB1:
+        return {
+            "battery_power": field(7, 4, signed=True),
+            "battery_charge_today": field(11, 4, 1000),
+            "battery_discharge_today": field(15, 4, 1000),
+            "battery_charge_total": field(19, 4, 1000),
+            "battery_discharge_total": field(23, 4, 1000),
+        }
     if selector == 0x34:
         reading = {}
         for channel in range(2):
@@ -138,7 +271,7 @@ def extract_query_response(frame, selector):
         reading["pv_power"] = round(reading["pv1_power"] + reading["pv2_power"], 1)
         return reading
 
-    if selector == 0x36:
+    if selector == 0x06:
         return {
             "ac_voltage": field(7, 2, 10),
             "grid_frequency": field(9, 2, 100),
@@ -148,20 +281,40 @@ def extract_query_response(frame, selector):
     if selector == 0x09:
         feed_power = field(7, 4, 10, signed=True)
         return {
+            **({
+                "grid_feed_current": field(11, 2, 10, signed=True),
+                "feed_limit_raw": uint(25, 4), "parallel_enabled": uint(29),
+                "parallel_address": uint(31) if uint(29) else None,
+            } if len(raw) >= 35 else {}),
             "grid_feed_power": feed_power,  # Reference: +export / -import.
             "grid_power": -feed_power,  # Application: +import / -export.
         }
 
     if selector == 0x08:
         return {
+            **({
+                "bms_charge_limit": uint(55), "bms_discharge_limit": uint(57),
+                "inverter_charge_limit": uint(59), "inverter_discharge_limit": uint(61),
+            } if len(raw) >= 65 else {}),
             "load_power": field(43, 4, 10, signed=True),
             "load_energy_today": field(47, 4, 1000),
             "load_energy_total": field(51, 4, 1000),
         }
 
     state = int.from_bytes(raw[7:9], "big")
-
+    extra = {}
+    if len(raw[7:-2]) >= 36:
+        extra = {
+            "output_limited": uint(9), "export_limited": uint(13),
+            "export_limit": uint(15) if uint(15) != 65535 else None,
+            "power_factor": field(17, 2, 10000), "generation_hours": uint(19, 4),
+            "gfci_rms": uint(27),
+            "output_limit": field(11, 2, 100), "iso": field(29, 2),
+            "warning_code": int.from_bytes(raw[35:39], "big"),
+            "error_code": int.from_bytes(raw[39:43], "big"),
+        }
     return {
+        **extra,
         "state": INVERTER_STATES.get(state, "unknown"),
         "state_raw": state,
         "inverter_temperature": int.from_bytes(

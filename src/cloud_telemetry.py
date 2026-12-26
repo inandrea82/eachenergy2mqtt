@@ -69,7 +69,7 @@ def decode_cloud_telemetry(raw, serial, received_at, received_monotonic, zone):
                "inverter_temperature": field(103, 2, 10, signed=True),
                "heatsink_temperature": field(105, 2, 10, signed=True)},
         0x34: pv,
-        0x36: {"ac_voltage": field(214, 2, 10), "grid_frequency": field(216, 2, 100),
+        0x06: {"ac_voltage": field(214, 2, 10), "grid_frequency": field(216, 2, 100),
                "ac_current": field(218, 2, 100, signed=True)},
         0x09: {"grid_feed_power": feed, "grid_power": -feed},
         0x08: {"load_power": field(449, 4, 10, signed=True),

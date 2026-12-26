@@ -10,6 +10,8 @@ import unittest
 
 from mqtt_publisher import MqttConfig, MqttPublisher
 from poller import NativePoller
+from telemetry import TelemetryStore
+from test_cloud_telemetry import MEASURED, decode
 from test_mqtt import until
 from test_poller import GroupClient
 
@@ -96,13 +98,24 @@ class WirePeer:
 
 class MqttWireTests(unittest.TestCase):
     def test_real_client_discovery_qos1_will_and_home_assistant_birth(self):
+        self.run_scenario(passive=False)
+
+    def test_real_client_passive_cloud_states_and_birth_without_native_poller(self):
+        self.run_scenario(passive=True)
+
+    def run_scenario(self, passive):
         async def scenario():
             peer = WirePeer()
             server = await asyncio.start_server(peer.handle, "127.0.0.1", 0)
             port = server.sockets[0].getsockname()[1]
-            poller = NativePoller(GroupClient())
-            await poller.poll_once()
-            publisher = MqttPublisher(poller, 987654,
+            if passive:
+                store = TelemetryStore()
+                store.accept_cloud_reading(decode())
+            else:
+                poller = NativePoller(GroupClient())
+                await poller.poll_once()
+                store = poller.store
+            publisher = MqttPublisher(store, 987654,
                                       MqttConfig("127.0.0.1", port=port,
                                                  update_interval=0.01, timeout=1))
             task = asyncio.create_task(publisher.run())
@@ -130,7 +143,11 @@ class MqttWireTests(unittest.TestCase):
                 self.assertEqual(will_topic.decode(), publisher.availability_topic)
                 self.assertEqual(will_payload, b"offline")
                 grid = next(json.loads(p) for t, p, _, _ in states() if "/grid/" in t)
-                self.assertEqual(grid["values"]["grid_power"], 1050.0)
+                self.assertEqual(grid["values"]["grid_power"], 2339.0 if passive else 1050.0)
+                if passive:
+                    self.assertTrue(all(json.loads(p)["source"] == "cloud" for _, p, _, _ in states()))
+                    self.assertTrue(all(json.loads(p)["last_success"] == MEASURED.isoformat()
+                                        for _, p, _, _ in states()))
 
                 # Simulate HA's birth on this isolated peer, never on the LAN.
                 for writer in peer.writers:

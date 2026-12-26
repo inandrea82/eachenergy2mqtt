@@ -128,10 +128,156 @@ SENSORS = (
 )
 
 
+# Additional values in the PHS6K-M1 protocol 2.7.6.2. Only physical
+# measurements get a statistics class; flags and codes are diagnostics.
+def protocol_sensors():
+    units = {
+        "V": "voltage", "A": "current", "mA": "current", "Hz": "frequency",
+        "W": "power", "VA": "apparent_power", "var": "reactive_power",
+        "h": "duration", "Ah": None, "%": None,
+    }
+    fields = {
+        "status": [
+            ("output_limited", "Limitazione uscita attiva", None),
+            ("export_limited", "Limitazione immissione attiva", None),
+            ("export_limit", "Limite immissione", "W"),
+            ("power_factor", "Fattore di potenza", None),
+            ("generation_hours", "Ore di produzione", "h"),
+            ("gfci_rms", "Corrente differenziale RMS", "mA"),
+        ],
+        "ac_power": [
+            ("ac_apparent_power", "Potenza apparente AC", "VA"),
+            ("ac_active_power", "Potenza attiva AC", "W"),
+            ("ac_reactive_power", "Potenza reattiva AC", "var"),
+            ("ac_grid_power", "Potenza rete inverter", "W"),
+            ("actual_export_power", "Immissione effettiva con segno", "W"),
+        ],
+        "backup": [
+            ("backup_voltage", "Tensione backup", "V"),
+            ("backup_current", "Corrente backup", "A"),
+            ("backup_frequency", "Frequenza backup", "Hz"),
+            ("backup_power", "Potenza backup", "W"),
+            ("storage_warning_code", "Codice avviso accumulo", None),
+            ("parallel_mode", "Modalità parallela accumulo", None),
+        ],
+        "production": [("dci", "Corrente continua immessa", "mA")],
+        "import": [("monitor_power", "Potenza monitor esterno", "W")],
+        "grid": [
+            ("grid_feed_current", "Corrente rete con segno", "A"),
+            ("feed_limit_raw", "Limite immissione grezzo", None),
+            ("parallel_enabled", "Parallelo attivo", None),
+            ("parallel_address", "Indirizzo parallelo", None),
+        ],
+        "load": [
+            ("bms_charge_limit", "Limite carica BMS", "A"),
+            ("bms_discharge_limit", "Limite scarica BMS", "A"),
+            ("inverter_charge_limit", "Limite carica inverter", "A"),
+            ("inverter_discharge_limit", "Limite scarica inverter", "A"),
+        ],
+        "hardware": [
+            ("power_hardware", "Hardware di potenza", None),
+            ("control_hardware_raw", "Codice hardware di controllo", None),
+            ("backup_type", "Tipo backup", None),
+            ("secondary_warning", "Avviso secondario", None),
+            ("hardware_raw", "Codice hardware", None),
+            ("bus_raw", "Tensione bus grezza", None),
+        ],
+        "equipment": [
+            ("safety_version", "Versione norme di sicurezza", None),
+            ("can_version", "Versione CAN", None),
+            ("language_version", "Versione lingue", None),
+            ("module_count", "Numero moduli inverter", None),
+            ("generator_enabled", "Interrogazione generatore", None),
+            ("strings_enabled", "Interrogazione stringhe", None),
+            ("operating_mode", "Modalità operativa", None),
+            ("bus_voltage", "Tensione bus", "V"),
+        ],
+        "inverter": [
+            ("machine_type", "Tipo inverter", None),
+            ("inverter_firmware", "Firmware inverter", None),
+            ("communication_version", "Versione comunicazione", None),
+            ("safety_standard", "Codice norma di sicurezza", None),
+        ],
+        "battery": [
+            ("battery_charge_request", "Richiesta carica BMS", None),
+            ("battery_error", "Errore batteria", None),
+            ("battery_alarm", "Allarme batteria", None),
+            ("battery_protection", "Protezione batteria", None),
+            ("charge_cutoff", "Tensione fine carica", "V"),
+            ("discharge_cutoff", "Tensione fine scarica", "V"),
+            ("battery_model_code", "Codice modello batteria", None),
+        ],
+        "battery_info": [
+            ("battery_capacity", "Capacità nominale batteria", "Ah"),
+            ("battery_cell_count", "Numero celle", None),
+            ("battery_modules", "Numero moduli batteria", None),
+            ("cells_per_module", "Celle per modulo", None),
+            ("battery_rated_voltage", "Tensione nominale batteria", "V"),
+            ("battery_hardware", "Hardware batteria", None),
+            ("battery_firmware", "Firmware batteria", None),
+            ("battery_vendor", "Produttore batteria", None),
+        ],
+        "cells": [
+            ("cell_voltage_max", "Tensione cella massima", "V"),
+            ("cell_voltage_min", "Tensione cella minima", "V"),
+            ("cell_voltage_max_id", "Cella con tensione massima", None),
+            ("cell_voltage_min_id", "Cella con tensione minima", None),
+            ("cell_temp_max_raw", "Temperatura massima celle grezza", None),
+            ("cell_temp_min_raw", "Temperatura minima celle grezza", None),
+            ("cell_temp_max_id", "Cella più calda", None),
+            ("cell_temp_min_id", "Cella più fredda", None),
+            ("cluster_mask", "Maschera gruppi batteria", None),
+            ("cluster_count", "Gruppi batteria", None),
+            ("battery_error_extended", "Errore esteso batteria", None),
+            ("battery_update_state", "Stato aggiornamento batteria", None),
+            ("battery_update_percent", "Avanzamento aggiornamento batteria", "%"),
+        ],
+    }
+    for group, items in fields.items():
+        for key, name, unit in items:
+            diagnostic = not unit or group in ("equipment", "battery_info", "cells", "load")
+            yield Sensor(group, key, name, unit, units.get(unit),
+                         "measurement" if unit and key != "generation_hours" else None,
+                         diagnostic=diagnostic)
+
+
+EXTENDED_SENSORS = (
+    *protocol_sensors(),
+    Sensor("status", "iso", "Resistenza isolamento", "kΩ", None, "measurement", True),
+    Sensor("status", "output_limit", "Limite uscita", "%", None, "measurement", True),
+    Sensor("status", "warning_code", "Codice avviso", diagnostic=True),
+    Sensor("status", "error_code", "Codice errore", diagnostic=True),
+    Sensor("import", "grid_import_power", "Potenza prelevata", "W", "power", "measurement"),
+    Sensor("battery", "battery_state", "Stato batteria"),
+    Sensor("battery", "battery_state_raw", "Codice stato batteria", diagnostic=True),
+    Sensor("battery", "battery_soc", "Carica batteria", "%", "battery", "measurement"),
+    Sensor("battery", "battery_soh", "Salute batteria", "%", None, "measurement"),
+    Sensor("battery", "battery_voltage", "Tensione batteria", "V", "voltage", "measurement"),
+    Sensor("battery", "battery_temperature", "Temperatura batteria", "°C", "temperature", "measurement"),
+    Sensor("battery", "battery_current", "Corrente batteria", "A", "current", "measurement"),
+    Sensor("battery", "battery_cycles", "Cicli batteria", diagnostic=True),
+    Sensor("battery_energy", "battery_power", "Potenza batteria", "W", "power", "measurement"),
+    *(Sensor(group, f"{key}_{period}", f"{name} {label}", "kWh", "energy", "total_increasing")
+      for group, key, name in (
+          ("production", "pv_energy", "Produzione FV"),
+          ("production", "grid_export", "Energia immessa"),
+          ("import", "grid_import", "Energia prelevata"),
+          ("battery_energy", "battery_charge", "Energia caricata"),
+          ("battery_energy", "battery_discharge", "Energia scaricata"),
+      ) for period, label in (("today", "giornaliera"), ("total", "totale"))),
+    Sensor("inverter", "rated_power", "Potenza nominale", "W", "power", diagnostic=True),
+    *(Sensor("inverter", key, name, diagnostic=True) for key, name in (
+        ("manufacturer", "Produttore"), ("inverter_model", "Modello inverter"),
+        ("inverter_serial", "Seriale inverter"), ("firmware_raw", "Codice firmware inverter"),
+        ("pv_count", "Ingressi FV"),
+    )),
+)
+
+
 class MqttPublisher:
 
-    def __init__(self, poller, serial, config, client_factory=None):
-        self.poller = poller
+    def __init__(self, store, serial, config, client_factory=None):
+        self.store = store
         self.serial = str(serial)
         if not self.serial.isdecimal():
             raise ValueError("Invalid logger serial for MQTT identity")
@@ -171,8 +317,10 @@ class MqttPublisher:
             "manufacturer": "Each Energy", "model": "PHS6K-M1",
             "sw_version": __version__,
         }
-        selected = {QUERY_GROUPS[s] for s in self.poller.groups}
+        selected = {QUERY_GROUPS[s] for s in self.store.groups}
         descriptors = [sensor for sensor in SENSORS if sensor.group in selected]
+        if "production" in selected:
+            descriptors.extend(s for s in EXTENDED_SENSORS if s.group in selected)
         for group in selected:
             descriptors.extend((
                 Sensor(group, f"{group}_data_age", f"{group} età lettura", "s", "duration", "measurement", True, False),
@@ -188,6 +336,8 @@ class MqttPublisher:
                 "{{ value_json['" + key + "'] }}" if diagnostic_value else
                 "{{ value_json['values']['" + key + "'] }}"
             )
+            if sensor in EXTENDED_SENSORS:
+                template = "{{ value_json['values'].get('" + key + "') }}"
             payload = {
                 "name": sensor.name, "unique_id": f"{self.device_id}_{sensor.key}",
                 "device": device,
@@ -242,7 +392,7 @@ class MqttPublisher:
                 await self._publish(client, topic, payload)
 
     async def publish_snapshot(self, client, force=False):
-        for selector, group in self.poller.groups.items():
+        for selector, group in self.store.groups.items():
             name = QUERY_GROUPS[selector]
             # Snapshot before awaiting the broker. Polling may finish another
             # reading while a QoS1 acknowledgement is pending.
@@ -267,7 +417,7 @@ class MqttPublisher:
                 "source": source, "received_at": received_at,
             })
 
-        latest = self.poller.latest_group
+        latest = self.store.latest_group
         await self._publish(client, f"{self.base}/diagnostics", {
             "last_reading": latest.last_success.isoformat() if latest else None,
             "source": latest.source if latest else None,
@@ -283,10 +433,10 @@ class MqttPublisher:
             group.value is not None and group.last_success is not None
             and group.last_success_monotonic is not None
             and now - group.last_success_monotonic < self.config.stale_after
-            for group in self.poller.groups.values()
+            for group in self.store.groups.values()
         )
-        if self.poller.last_cloud_contact_monotonic is not None:
-            responding = responding or now - self.poller.last_cloud_contact_monotonic < self.config.stale_after
+        if self.store.last_cloud_contact_monotonic is not None:
+            responding = responding or now - self.store.last_cloud_contact_monotonic < self.config.stale_after
         status = "online" if responding else "offline"
         if force or status != self._logger_status:
             await self._publish(client, self.logger_status_topic, status)
@@ -321,7 +471,7 @@ class MqttPublisher:
         self.refresh.clear()
         await self._publish(client, self.availability_topic, "offline")
         await self._publish(client, self.logger_status_topic, "offline")
-        for selector in self.poller.groups:
+        for selector in self.store.groups:
             # Remove retained rc1 group availability; discovery now uses only
             # service availability and exposes logger state separately.
             await self._publish(client, f"{self.base}/{QUERY_GROUPS[selector]}/availability", "")

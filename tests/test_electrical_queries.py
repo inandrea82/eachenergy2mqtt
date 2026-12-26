@@ -27,7 +27,7 @@ def sample_data(selector):
     if selector == 0x34:
         return struct.pack(">HHIHHIHHI", 2080, 32, 6501, 1471, 15, 2200,
                            9999, 9999, 1234567)
-    if selector == 0x36:
+    if selector == 0x06:
         return struct.pack(">HHhHHhHHh", 2378, 4999, -62,
                            9999, 9999, 999, 8888, 8888, 888)
     if selector == 0x09:
@@ -46,7 +46,7 @@ EXPECTED = {
         "pv2_voltage": 147.1, "pv2_current": 1.5, "pv2_power": 220.0,
         "pv_power": 870.1,
     },
-    0x36: {"ac_voltage": 237.8, "grid_frequency": 49.99, "ac_current": -0.62},
+    0x06: {"ac_voltage": 237.8, "grid_frequency": 49.99, "ac_current": -0.62},
     0x09: {"grid_feed_power": -1050.0, "grid_power": 1050.0},
     0x08: {"load_power": 1040.1, "load_energy_today": 11.801,
            "load_energy_total": 123456.789},
@@ -57,9 +57,16 @@ class ElectricalQueryTests(unittest.TestCase):
 
     def test_exact_native_query_vectors(self):
         vectors = {
+            209: "7e0001000201d1d75d",
+            5: "7e000100020105885d", 7: "7e00010002010749dc",
+            178: "7e0001000201b2fe1d", 179: "7e0001000201b33edc",
+            182: "7e0001000201b63d1c",
+            1: "7e0001000201014b5c", 3: "7e0001000201038add",
+            10: "7e00010002010a8c1d", 176: "7e0001000201b03f9c",
+            177: "7e0001000201b1ff5d",
             0x02: "7e 00 01 00 02 01 02 4a 1c",
             0x34: "7e 00 01 00 02 01 34 5c 9c",
-            0x36: "7e 00 01 00 02 01 36 9d 1d",
+            0x06: "7e 00 01 00 02 01 06 89 1d",
             0x09: "7e 00 01 00 02 01 09 8d 5d",
             0x08: "7e 00 01 00 02 01 08 4d 9c",
         }
@@ -81,7 +88,7 @@ class ElectricalQueryTests(unittest.TestCase):
                 self.assertEqual(len(frame["payload"]), 24)
 
     def test_unselected_and_noninteger_selectors_are_rejected(self):
-        for selector in (0x01, 0x03, 0x0A, 0xB0, 0xB1, 0xB5, 0xEB,
+        for selector in (0x04, 0x36, 0x0B, 0xB4, 0xB7, 0xB5, 0xEB,
                          0, -1, 256, None, True, 2.0, "2"):
             with self.subTest(selector=selector):
                 with self.assertRaisesRegex(ValueError, "Unsupported"):

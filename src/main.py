@@ -9,6 +9,8 @@ from poller import NativePoller
 from mqtt_publisher import MqttConfig, MqttPublisher
 from version import __version__
 from cloud_telemetry import CloudTelemetry
+from telemetry import TelemetryStore
+from eachenergy import QUERY_GROUPS
 
 
 logging.basicConfig(
@@ -67,6 +69,8 @@ async def main():
         ).lower() == "true"
     )
 
+    extended = polling_enabled and os.getenv("NATIVE_EXTENDED", "false").lower() == "true"
+    telemetry = TelemetryStore(QUERY_GROUPS if extended else None)
     poller = None
 
     if polling_enabled:
@@ -104,22 +108,24 @@ async def main():
             summary_interval=float(os.getenv(
                 "NATIVE_SUMMARY_INTERVAL", "60"
             )),
+            store=telemetry,
         )
 
         log.info(
-            "NATIVE POLLING ENABLED %s:%s groups=status,pv,ac,grid,load",
+            "NATIVE POLLING ENABLED %s:%s groups=%s",
             client.host,
             client.port,
+            ",".join(QUERY_GROUPS[s] for s in telemetry.groups),
         )
 
     else:
         log.info("NATIVE POLLING DISABLED")
 
     cloud_telemetry = None
-    if poller is not None and os.getenv("CLOUD_TELEMETRY_ENABLED", "false").lower() == "true":
+    if os.getenv("CLOUD_TELEMETRY_ENABLED", "false").lower() == "true":
         try:
             cloud_telemetry = CloudTelemetry(
-                proxy.serial, poller.accept_cloud_reading,
+                proxy.serial, telemetry.accept_cloud_reading,
                 timezone_name=os.getenv("CLOUD_TELEMETRY_TIMEZONE", "Europe/Rome"),
             )
             proxy.telemetry_observer = cloud_telemetry.offer
@@ -129,10 +135,8 @@ async def main():
     publisher = None
     try:
         mqtt_config = MqttConfig.from_env()
-        if mqtt_config is not None and poller is not None:
-            publisher = MqttPublisher(poller, proxy.serial, mqtt_config)
-        elif mqtt_config is not None:
-            log.warning("MQTT DISABLED: native polling is required")
+        if mqtt_config is not None:
+            publisher = MqttPublisher(telemetry, proxy.serial, mqtt_config)
     except ValueError:
         log.error("MQTT DISABLED: invalid MQTT environment configuration")
 
