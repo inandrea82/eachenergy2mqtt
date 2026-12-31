@@ -1,4 +1,11 @@
 # Architecture
+
+The [1.0.0-rc2 standalone service](PRODUCTION.md) uses a single native connection for the 16 polling groups and the local read-only bridge. MQTT and the optional simulator sender consume snapshots. The proxy and passive diagnostics remain isolated in the lab build.
+
+## Historical laboratory observations
+
+The following deployment notes describe earlier snapshots. Check the live configuration before relying on any routing, protocol or timing details.
+
 Homeserver Alpine persistent Docker, 192.168.1.50, /srv/docker/eachenergy2mqtt. Domoserver Alpine diskless 192.168.1.10 hosts MQTT/HA; MQTT publication is enabled as of v0.4.0-rc1. Logger 192.168.10.168 VLAN10, serial 3523724287, inverter PHS6K-M1 firmware V10.27, logger firmware LSW5BLE_17_DD01_1.2A. EdgeRouter X DNAT rule100 intercepts logger destination 10.10.10.3:18899 to homeserver:10000, IOT_IN rule25 permits TCP10000, rule26 ICMP. Rules were committed but not confirmed saved. Direct cloud bypass observed; Server B configuration did not work. Cloud access1.solarmanpv.com:10000. No changes now.
 
 Compose host networking; proxy listens .1.50:10000, legacy bridge 127.0.0.1:8899; native client connects directly to logger:8899. Proxy and poller share asyncio process (TaskGroup; unexpected task exception may terminate both). Transparent cloud forwarding proven; fake ACK alone stopped app updates. Proxy delays only final 0x1710 ACK by 30s for experiment; not a permanent fix. Diagnostics passive. Native polling enabled, interval 30s as of v0.4.0-rc2, connect/read timeout 3s, retries 2, retry delay 2s, reconnect delay 5s, summary 60s. Persistent socket, sequence 1–255 then reconnect, one outstanding request. Keep proxy for future owner consent on incoming cloud commands. Local polling remains independent from MQTT publication.

@@ -11,6 +11,7 @@ __pycache__/
 .env
 .env.*
 !.env.example
+!.env.production.example
 secrets.yaml
 
 # Log e acquisizioni di rete
@@ -22,3 +23,6 @@ secrets.yaml
 *.tmp
 *.bak
 *.swp
+
+# Private material for the optional local TLS lab
+.simulator-tls/

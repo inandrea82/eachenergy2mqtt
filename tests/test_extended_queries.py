@@ -89,7 +89,7 @@ class ScheduleTests(unittest.IsolatedAsyncioTestCase):
         poller = NativePoller(client, selectors=(9, 3, 176, 177, 182, 1))
         for now, expected in [(0, [9, 3, 176, 177, 182, 1]), (30, [9]),
                               (120, [9, 3, 176, 177]), (150, [9, 176, 177]),
-                              (300, [9, 3, 176, 177, 182])]:
+                              (300, [9, 3, 176, 177])]:
             if now == 120:
                 voltage = 50
             with patch("poller.time.monotonic", return_value=now):
@@ -97,12 +97,48 @@ class ScheduleTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([call.args[0] for call in client.read_query.await_args_list], expected)
             client.read_query.reset_mock()
 
-    async def test_hourly_request_budget(self):
+    async def test_equipment_and_daily_groups_at_startup_and_deadlines(self):
+        from unittest.mock import AsyncMock, patch
+        from poller import NativePoller
+
+        client = AsyncMock()
+        client.read_query.return_value = {"value": 1}
+        selectors = [0x05, 0x01, 0xB2, 0xB6]
+        poller = NativePoller(client, selectors=selectors)
+        for elapsed, expected in (
+            (0, selectors), (1799, []), (1800, [0x05]), (3600, [0x05]),
+            (84600, [0x05]), (86399, []), (86400, selectors), (86430, []),
+        ):
+            with self.subTest(elapsed=elapsed), patch("poller.time.monotonic", return_value=123 + elapsed):
+                await poller.poll_once(due_only=True)
+                self.assertEqual([c.args[0] for c in client.read_query.await_args_list], expected)
+                client.read_query.reset_mock()
+
+    async def test_failed_daily_read_retries_next_cycle_and_preserves_sample(self):
+        from unittest.mock import AsyncMock, patch
+        from poller import NativePoller
+
+        client = AsyncMock()
+        client.read_query.side_effect = [{"value": 1}, None, {"value": 2}]
+        poller = NativePoller(client, selectors=(0xB6,))
+        group = poller.groups[0xB6]
+        with patch("poller.time.monotonic", return_value=0):
+            self.assertTrue(await poller.poll_once(due_only=True))
+        with patch("poller.time.monotonic", return_value=86400):
+            self.assertFalse(await poller.poll_once(due_only=True))
+            self.assertEqual(group.value, {"value": 1})
+            self.assertEqual(group.data_age, 86400)
+        with patch("poller.time.monotonic", return_value=86430):
+            self.assertTrue(await poller.poll_once(due_only=True))
+            self.assertEqual(group.value, {"value": 2})
+            self.assertEqual(group.next_poll_monotonic, 86430 + 86400)
+
+    async def test_first_hour_request_budget(self):
         from collections import Counter
         from unittest.mock import patch
         from poller import NativePoller
 
-        for voltage, expected in ((None, 1106), (50, 1286)):
+        for voltage, expected in ((None, 1085), (50, 1265)):
             calls = Counter()
 
             class Client:
@@ -115,8 +151,8 @@ class ScheduleTests(unittest.IsolatedAsyncioTestCase):
                 with patch("poller.time.monotonic", return_value=now):
                     await poller.poll_once(due_only=True)
             self.assertEqual(sum(calls.values()), expected)
-            self.assertEqual((calls[1], calls[0xB2], calls[0xB6], calls[3], calls[6]),
-                             (1, 1, 12, 30, 120))
+            self.assertEqual((calls[1], calls[0xB2], calls[0xB6], calls[5], calls[3], calls[6]),
+                             (1, 1, 1, 2, 30, 120))
 
     async def test_native_schedule_does_not_drift_or_catch_up_after_stall(self):
         from unittest.mock import AsyncMock, patch

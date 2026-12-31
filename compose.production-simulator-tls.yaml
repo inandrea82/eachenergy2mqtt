@@ -1,0 +1,12 @@
+# Optional sender only. The receiver and private key stay on the laboratory host.
+services:
+  eachenergy2mqtt:
+    environment:
+      LOCAL_SIMULATOR_ENABLED: "true"
+      SIMULATOR_URL: ${SIMULATOR_URL:?Set the local tls simulator URL}
+      SIMULATOR_CA_FILE: /run/secrets/simulator-ca.crt
+    secrets:
+      - simulator-ca.crt
+secrets:
+  simulator-ca.crt:
+    file: ./.simulator-tls/ca.crt

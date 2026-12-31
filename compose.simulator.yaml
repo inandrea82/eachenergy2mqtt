@@ -1,0 +1,26 @@
+# Opt-in overlay for the local lab. The base Compose file remains independent.
+services:
+  eachenergy2mqtt:
+    environment:
+      LOCAL_SIMULATOR_ENABLED: "true"
+  cloud-simulator:
+    image: eachenergy2mqtt:local
+    restart: unless-stopped
+    network_mode: host
+    working_dir: /lab
+    environment:
+      PYTHONPATH: /app
+      SIMULATOR_LISTEN_URL: ${SIMULATOR_LISTEN_URL:-tcp://127.0.0.1:19050}
+      SIMULATOR_ALLOWED_CLIENT: ${SIMULATOR_ALLOWED_CLIENT:-127.0.0.1}
+      SIMULATOR_INTERVAL_SECONDS: "${SIMULATOR_INTERVAL_SECONDS:-300}"
+    read_only: true
+    user: "65534:65534"
+    cap_drop: [ALL]
+    volumes:
+      - ./src:/app:ro
+      - ./tools:/lab/tools:ro
+    command: ["python", "-B", "-u", "-m", "tools.cloud_simulator", "serve"]
+    logging:
+      options:
+        max-size: "2m"
+        max-file: "3"

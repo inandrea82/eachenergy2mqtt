@@ -2,7 +2,8 @@ import asyncio
 import logging
 from dataclasses import dataclass
 
-from solarman import FrameParser
+from modbus import extract_response, parse_read_request
+from solarman import FrameParser, build_frame, build_modbus_read
 from eachenergy import (
     STATUS_SELECTOR,
     build_solarman_query_read,
@@ -78,6 +79,7 @@ class NativeClient:
         self.consecutive_timeouts = 0
         self.pending = None
         self.pending_selector = None
+        self.pending_modbus = None
         self.lock = asyncio.Lock()
 
         self.stats = NativeStats()
@@ -135,6 +137,7 @@ class NativeClient:
 
         self.pending = None
         self.pending_selector = None
+        self.pending_modbus = None
 
         if writer is not None:
             writer.close()
@@ -248,7 +251,12 @@ class NativeClient:
             return
 
         try:
-            reading = extract_query_response(frame, self.pending_selector)
+            if self.pending_modbus is not None:
+                if extract_response(frame, self.pending_modbus) is None:
+                    raise ValueError("Invalid Modbus response")
+                reading = frame
+            else:
+                reading = extract_query_response(frame, self.pending_selector)
 
         except ValueError as exc:
 
@@ -263,10 +271,8 @@ class NativeClient:
             return
 
         log.debug(
-            "NATIVE QUERY RESPONSE seq=%s selector=0x%02X payload=%s",
-            sequence,
-            self.pending_selector,
-            frame["payload"].hex(" "),
+            "NATIVE RESPONSE seq=%s selector=%s bytes=%s",
+            sequence, self.pending_selector, len(frame["payload"]),
         )
 
         future.set_result(reading)
@@ -277,6 +283,29 @@ class NativeClient:
     async def request_query(self, selector):
         validate_query_selector(selector)
 
+        return await self._exchange(selector=selector)
+
+    async def read_modbus(self, frame):
+        """Forward a checked RTU read through the same single-flight transport."""
+        if frame["serial"] != self.serial:
+            raise ValueError("Invalid logger serial")
+        request = parse_read_request(frame)
+
+        async def read_once():
+            return await self._exchange(modbus=request)
+
+        # A local user request cannot monopolize the poller's retry budget.
+        reply = await self._read(read_once, retries=0)
+        if reply is None:
+            raise ConnectionError("No valid Modbus response")
+        # Same sequence convention as the legacy bridge.
+        return build_frame(
+            reply["control"],
+            (reply["sequence"] & 0xFF00) | (frame["sequence"] & 0xFF),
+            self.serial, reply["payload"],
+        )
+
+    async def _exchange(self, *, selector=None, modbus=None):
         # Record the operation that timed out, even if the transport changes
         # state before the retry loop handles the exception.
         phase = "connect"
@@ -293,11 +322,12 @@ class NativeClient:
             self.pending = (sequence, future)
             self.pending_selector = selector
 
-            request = build_solarman_query_read(
-                self.serial,
-                sequence,
-                selector,
-            )
+            self.pending_modbus = modbus
+            if modbus is None:
+                request = build_solarman_query_read(self.serial, sequence, selector)
+            else:
+                # Rebuild the wrapper. No arbitrary client header reaches the logger.
+                request = build_modbus_read(self.serial, sequence, **modbus)
 
             self.stats.requests += 1
             phase = "write"
@@ -326,6 +356,7 @@ class NativeClient:
 
             self.pending = None
             self.pending_selector = None
+            self.pending_modbus = None
 
             if future is not None:
                 if not future.done():
@@ -346,12 +377,14 @@ class NativeClient:
 
         return await self._read(request)
 
-    async def _read(self, request):
+    async def _read(self, request, *, retries=None):
+        if retries is None:
+            retries = self.retries
 
         async with self.lock:
 
             try:
-                for attempt in range(self.retries + 1):
+                for attempt in range(retries + 1):
 
                     if attempt:
                         self.stats.retries += 1
@@ -379,7 +412,7 @@ class NativeClient:
                             "NATIVE TIMEOUT phase=%s attempt=%s/%s consecutive=%s",
                             exc.phase,
                             attempt + 1,
-                            self.retries + 1,
+                            retries + 1,
                             self.consecutive_timeouts,
                         )
 
@@ -417,7 +450,7 @@ class NativeClient:
 
                         delay = self.reconnect_delay
 
-                    if attempt < self.retries:
+                    if attempt < retries:
                         await asyncio.sleep(delay)
 
                 return None

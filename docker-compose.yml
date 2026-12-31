@@ -1,7 +1,9 @@
 services:
   eachenergy2mqtt:
     container_name: eachenergy2mqtt
-    build: .
+    build:
+      context: .
+      target: laboratory
     image: eachenergy2mqtt:local
     restart: unless-stopped
     network_mode: host
@@ -22,7 +24,6 @@ services:
       FINAL_ACK_DELAY_ENABLED: "false"
       FINAL_ACK_DELAY_SECONDS: "30"
       NATIVE_POLLING_ENABLED: ${NATIVE_POLLING_ENABLED:-true}
-      NATIVE_EXTENDED: ${NATIVE_EXTENDED:-true}
       NATIVE_HOST: 192.168.10.168
       NATIVE_PORT: "8899"
       NATIVE_POLL_INTERVAL: "30"
@@ -31,9 +32,13 @@ services:
       NATIVE_RETRY_DELAY: "2"
       NATIVE_RECONNECT_DELAY: "5"
       NATIVE_CONNECT_TIMEOUT: "3"
-      NATIVE_SUMMARY_INTERVAL: "60"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      NATIVE_SUMMARY_INTERVAL: "${NATIVE_SUMMARY_INTERVAL:-300}"
       CLOUD_TELEMETRY_ENABLED: ${CLOUD_TELEMETRY_ENABLED:-true}
       CLOUD_TELEMETRY_TIMEZONE: Europe/Rome
+      LOCAL_SIMULATOR_ENABLED: ${LOCAL_SIMULATOR_ENABLED:-false}
+      SIMULATOR_URL: ${SIMULATOR_URL:-tcp://127.0.0.1:19050}
+      SIMULATOR_INTERVAL_SECONDS: "${SIMULATOR_INTERVAL_SECONDS:-300}"
       MQTT_ENABLED: ${MQTT_ENABLED:-true}
       MQTT_HOST: ${MQTT_HOST:-192.168.1.10}
       MQTT_PORT: ${MQTT_PORT:-1883}
@@ -51,3 +56,8 @@ services:
       - ./src:/app:ro
       - /usr/share/zoneinfo/Europe/Rome:/etc/localtime:ro
     command: ["python", "-u", "/app/main.py"]
+    logging:
+      driver: json-file
+      options:
+        max-size: "2m"
+        max-file: "3"

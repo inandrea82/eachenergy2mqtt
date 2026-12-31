@@ -495,8 +495,7 @@ class MqttPublisher:
         while True:
             try:
                 async with self.client_factory() as client:
-                    log.info("MQTT CONNECTED %s:%s device=%s", self.config.host,
-                             self.config.port, self.device_id)
+                    log.info("MQTT CONNECTED %s:%s", self.config.host, self.config.port)
                     await self._session(client)
             except asyncio.CancelledError:
                 raise
