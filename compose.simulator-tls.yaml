@@ -1,0 +1,23 @@
+# Add after compose.simulator.yaml. The private key belongs only to the receiver.
+services:
+  eachenergy2mqtt:
+    environment:
+      SIMULATOR_URL: ${SIMULATOR_URL:-tls://127.0.0.1:19443}
+      SIMULATOR_CA_FILE: /run/secrets/simulator-ca.crt
+    secrets:
+      - simulator-ca.crt
+  cloud-simulator:
+    environment:
+      SIMULATOR_LISTEN_URL: ${SIMULATOR_LISTEN_URL:-tls://127.0.0.1:19443}
+      SIMULATOR_CERT_FILE: /run/secrets/simulator-server.crt
+      SIMULATOR_KEY_FILE: /run/secrets/simulator-server.key
+    secrets:
+      - simulator-server.crt
+      - simulator-server.key
+secrets:
+  simulator-ca.crt:
+    file: ./.simulator-tls/ca.crt
+  simulator-server.crt:
+    file: ./.simulator-tls/server.crt
+  simulator-server.key:
+    file: ./.simulator-tls/server.key

@@ -141,6 +141,21 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
                 for topic, payload, options in runtime.client.published
                 if topic.endswith("/state")]
 
+    async def test_local_simulator_is_opt_in_and_requires_polling(self):
+        for native, enabled in ((True, False), (False, True), (True, True)):
+            with self.subTest(native=native, enabled=enabled), patch(
+                "main.simulator_sender.run", new_callable=AsyncMock
+            ) as send:
+                flags = {"NATIVE_POLLING_ENABLED": str(native)}
+                if enabled:
+                    flags["LOCAL_SIMULATOR_ENABLED"] = "true"
+                async with self.runtime(**flags) as runtime:
+                    if native and enabled:
+                        await until(lambda: send.await_count == 1)
+                        send.assert_awaited_once_with(runtime.store)
+                    else:
+                        send.assert_not_called()
+
     async def test_native_cloud_and_mqtt_flags_are_independent(self):
         for native, cloud, mqtt in product((False, True), repeat=3):
             with self.subTest(native=native, cloud=cloud, mqtt=mqtt):

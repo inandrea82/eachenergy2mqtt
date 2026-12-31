@@ -11,6 +11,7 @@ from version import __version__
 from cloud_telemetry import CloudTelemetry
 from telemetry import TelemetryStore
 from eachenergy import QUERY_GROUPS
+import simulator_sender
 
 
 logging.basicConfig(
@@ -157,6 +158,11 @@ async def main():
                 tasks.create_task(
                     poller.run()
                 )
+
+            if poller is not None and os.getenv(
+                "LOCAL_SIMULATOR_ENABLED", "false"
+            ).lower() == "true":
+                tasks.create_task(simulator_sender.run(telemetry))
 
             if publisher is not None:
                 tasks.create_task(publisher.run())
