@@ -1,6 +1,6 @@
 # Architecture
 
-The [1.0.0-rc1 standalone service](PRODUCTION.md) uses a single native connection for the 16 polling groups and the local read-only bridge. MQTT and the optional simulator sender consume snapshots. The proxy and passive diagnostics remain isolated in the lab build.
+The [1.0.0-rc2 standalone service](PRODUCTION.md) uses a single native connection for the 16 polling groups and the local read-only bridge. MQTT and the optional simulator sender consume snapshots. The proxy and passive diagnostics remain isolated in the lab build.
 
 ## Historical laboratory observations
 

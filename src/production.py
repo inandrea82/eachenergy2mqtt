@@ -54,6 +54,8 @@ def make_poller():
     return NativePoller(
         client, selectors=QUERY_GROUPS,
         interval=seconds("POLL_INTERVAL", 30),
+        equipment_interval=seconds("POLL_EQUIPMENT_INTERVAL", 1800),
+        daily_interval=seconds("POLL_DAILY_INTERVAL", 86400),
         summary_interval=seconds("LOG_SUMMARY_INTERVAL", 300),
     )
 

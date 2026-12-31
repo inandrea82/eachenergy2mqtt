@@ -11,12 +11,16 @@ Il polling nativo usa un solo profilo di 16 gruppi. La produzione lo avvia sempr
 | 30 s | status 02, pv 34, ac 06, grid 09, load 08, import 0A, ac_power 07, backup B3 | 14–19, 23–25, 37–38, 54–57, 136–137, 145–150 |
 | 30 s con tensione valida, 120 s senza | battery B0, battery_energy B1 | 109–114 |
 | 120 s | production 03, hardware D1 | 18–19, 172–174 |
-| 300 s | equipment 05, cells B6 | 51–53, 115–117 |
-| 3600 s | battery_info B2, inverter 01 | 11–13, 133–135 |
+| 30 min | equipment 05 | 51–53 |
+| 24 ore | inverter 01, cells B6, battery_info B2 | 11–13, 115–117, 133–135 |
 
 Una singola risposta può contenere sia potenza istantanea sia contatori. Separare i singoli campi di quella risposta non fa risparmiare richieste. I contatori di consumo e prelievo arrivano quindi ogni 30 secondi. Il gruppo hardware contiene anche l'avviso secondario. Il gruppo equipment comprende modalità operativa e tensione bus.
 
-La prima lettura interroga tutti i gruppi. Senza tensione batteria valida il profilo prevede 1.106 richieste per ora. Con batteria attiva ne prevede 1.286. Interrogare tutti i gruppi ogni 30 secondi ne richiederebbe 1.920. Le stime escludono tentativi ripetuti e letture sostituite da dati cloud. Dopo il ritorno della tensione possono trascorrere fino a due minuti prima della rilevazione, oltre a eventuali ritardi di comunicazione.
+Ogni avvio interroga tutti i gruppi. La configurazione dell'inverter, compresa la tensione del bus, si aggiorna poi ogni 30 minuti. L'identificazione dell'inverter, i dettagli delle celle e l'identificazione della batteria si aggiornano ogni 24 ore a partire dal primo ciclo. I dettagli delle celle includono anche i dati diagnostici B6. Le letture operative B0 e B1 mantengono la loro frequenza adattiva.
+
+In produzione `POLL_EQUIPMENT_INTERVAL=1800` e `POLL_DAILY_INTERVAL=86400` impostano questi due intervalli in secondi. Nessun gruppo viene letto più spesso dell'intervallo base. Una lettura fallita mantiene il valore e la data precedenti e viene ritentata al ciclo successivo.
+
+Nella prima ora sono previste 1.085 richieste senza tensione batteria valida o 1.265 con batteria attiva. Le stime escludono tentativi ripetuti e letture sostituite da dati cloud. Dopo il ritorno della tensione possono trascorrere fino a due minuti prima della rilevazione, oltre a eventuali ritardi di comunicazione.
 
 ## Interpretazione
 

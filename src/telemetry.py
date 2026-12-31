@@ -64,7 +64,7 @@ class TelemetryStore:
         return time.monotonic() - self.last_success_monotonic
 
     def update_freshness(self):
-        # Hourly identification is not a measurement.
+        # Exclude identification records from measurement freshness.
         samples = [g for key, g in self.groups.items() if key not in (0x01, 0xB2)]
         if samples and all(g.last_success_monotonic is not None for g in samples):
             self.last_success = min(g.last_success for g in samples)

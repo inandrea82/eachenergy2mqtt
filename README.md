@@ -1,6 +1,6 @@
 # eachenergy2mqtt
 
-The **1.0.0-rc1 production candidate** reads the Each Energy PHS6K-M1 through the LSW5BLE logger and publishes to MQTT with Home Assistant Discovery. See [production and migration](docs/PRODUCTION.md), [polling schedule](POLLING.md) and [MQTT freshness](docs/MQTT.md).
+The **1.0.0-rc2 production candidate** reads the Each Energy PHS6K-M1 through the LSW5BLE logger and publishes to MQTT with Home Assistant Discovery. See [production and migration](docs/PRODUCTION.md), [polling schedule](POLLING.md) and [MQTT freshness](docs/MQTT.md).
 
 The **laboratory** retains the transparent SOLARMAN proxy and passive diagnostics. Tag `v0.4.0-rc6` preserves the previous lab. Plain `docker build` now builds production, while `docker compose -f docker-compose.yml build` targets the lab. Both use Python 3.12 and asyncio.
 

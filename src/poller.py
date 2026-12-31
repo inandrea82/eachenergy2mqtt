@@ -20,14 +20,19 @@ class NativePoller:
         summary_interval=300.0,
         selectors=None,
         store=None,
+        *,
+        equipment_interval=1800.0,
+        daily_interval=86400.0,
     ):
 
-        if min(interval, summary_interval) <= 0:
+        if min(interval, summary_interval, equipment_interval, daily_interval) <= 0:
             raise ValueError("Invalid polling interval")
 
         self.client = client
         self.interval = interval
         self.summary_interval = summary_interval
+        self.equipment_interval = equipment_interval
+        self.daily_interval = daily_interval
 
         if store is not None and selectors is not None:
             raise ValueError("Select groups on the shared telemetry store")
@@ -73,10 +78,10 @@ class NativePoller:
     def interval_for(self, selector):
         # One request returns a complete group. Keep mixed power/energy
         # groups fast. Only slow the battery when it reports no live voltage.
-        if selector in (0x01, 0xB2):
-            return max(3600, self.interval)
-        if selector in (0x05, 0xB6):
-            return max(300, self.interval)
+        if selector == 0x05:  # Equipment settings and bus voltage
+            return max(self.equipment_interval, self.interval)
+        if selector in (0x01, 0xB2, 0xB6):  # Inverter, battery info and cells
+            return max(self.daily_interval, self.interval)
         if selector in (0x03, 0xD1):
             return max(120, self.interval)
         if selector in (0xB0, 0xB1):

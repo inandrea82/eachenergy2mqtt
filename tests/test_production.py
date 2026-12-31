@@ -30,9 +30,21 @@ class ProductionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("cycles=0", logs.output[0])
         self.assertNotIn("private", str(logs.output))
 
+    def test_slow_intervals_are_independent_of_fast_polling(self):
+        custom = {"POLL_EQUIPMENT_INTERVAL": "900", "POLL_DAILY_INTERVAL": "43200"}
+        for env, equipment, daily in (({}, 1800, 86400), (custom, 900, 43200)):
+            with patch.dict(os.environ, env):
+                poller = production.make_poller()
+            self.assertEqual(poller.interval_for(0x05), equipment)
+            for selector in (0x01, 0xB2, 0xB6):
+                self.assertEqual(poller.interval_for(selector), daily)
+            self.assertEqual(poller.interval_for(0x09), 30)
+            self.assertEqual(poller.interval_for(0x03), 120)
+
     def test_invalid_config(self):
         for key, value in (("LOGGER_SERIAL", "0"), ("LOGGER_IP", " "),
                            ("NATIVE_PORT", "65536"), ("POLL_INTERVAL", "nan"),
+                           ("POLL_EQUIPMENT_INTERVAL", "0"), ("POLL_DAILY_INTERVAL", "inf"),
                            ("LOG_SUMMARY_INTERVAL", "0")):
             with self.subTest(key=key), patch.dict(os.environ, {key: value}):
                 with self.assertRaises(ValueError):

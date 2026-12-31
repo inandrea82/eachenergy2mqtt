@@ -1,6 +1,6 @@
 # Servizio autonomo per il domoserver
 
-La candidata `1.0.0-rc1` usa il logger locale e il broker MQTT. Home Assistant può essere spento senza interrompere le letture. Il laboratorio sullo .50 rimane disponibile con `docker-compose.yml` e il target Docker `laboratory`. Il tag `v0.4.0-rc6` conserva la versione precedente alla separazione.
+La candidata `1.0.0-rc2` usa il logger locale e il broker MQTT. Home Assistant può essere spento senza interrompere le letture. Il laboratorio sullo .50 rimane disponibile con `docker-compose.yml` e il target Docker `laboratory`. Il tag `v0.4.0-rc6` conserva la versione precedente alla separazione.
 
 ## Funzionamento
 
@@ -16,10 +16,10 @@ Da una copia dei sorgenti, con Docker e OpenSSL disponibili e l'immagine di labo
 
 ```sh
 sh tools/test_simulator_tls.sh
-docker build --target production -t eachenergy2mqtt:1.0.0-rc1 .
+docker build --target production -t eachenergy2mqtt:1.0.0-rc2 .
 docker run --rm --network none --read-only --cap-drop ALL \
   -v "$PWD/tests:/tests:ro" -e PYTHONPATH=/app:/tests \
-  eachenergy2mqtt:1.0.0-rc1 python -B -m unittest -v test_production test_native_bridge
+  eachenergy2mqtt:1.0.0-rc2 python -B -m unittest -v test_production test_native_bridge
 docker compose --env-file .env.production.example -f compose.production.yaml config --quiet
 ```
 
@@ -30,6 +30,8 @@ Per l'installazione creare un file privato `.env.production` a partire da `.env.
 | `LOGGER_IP`, `LOGGER_SERIAL` | obbligatori | Destinazione del polling e seriale decimale del logger |
 | `NATIVE_PORT` | 8899 | Porta remota del logger |
 | `POLL_INTERVAL` | 30 s | Intervallo base per le misure rapide |
+| `POLL_EQUIPMENT_INTERVAL` | 1800 s | Configurazione inverter all'avvio e ogni 30 minuti |
+| `POLL_DAILY_INTERVAL` | 86400 s | Identificazione inverter e batteria e dettagli celle all'avvio e ogni 24 ore |
 | `NATIVE_CONNECT_TIMEOUT`, `NATIVE_REQUEST_TIMEOUT` | 3 s ciascuno | Limiti per connessione e singole fasi della richiesta |
 | `NATIVE_REQUEST_RETRIES` | 2 | Tentativi aggiuntivi per il polling. Il bridge non ripete le richieste |
 | `NATIVE_RETRY_DELAY`, `NATIVE_RECONNECT_DELAY` | 2 s, 5 s | Attesa prima di ritentare o riconnettersi |
@@ -45,7 +47,7 @@ Per l'installazione creare un file privato `.env.production` a partire da `.env.
 Il Compose di produzione usa la rete host per raggiungere il broker locale e il logger. Il container usa UID 10001, filesystem in sola lettura e nessuna capability aggiuntiva. Non richiede una copia dei sorgenti. I log Docker ruotano su tre file da 2 MiB.
 
 1. Prima della migrazione verificare dal .10 la raggiungibilità del logger e del broker, la disponibilità della porta locale del bridge e l'architettura dell'immagine. Salvare la versione e la configurazione precedenti per il ripristino.
-2. Per Alpine diskless esportare l'immagine con `docker image save -o /tmp/eachenergy2mqtt-1.0.0-rc1.tar eachenergy2mqtt:1.0.0-rc1`. Sul .10 il percorso persistente dello stack è `/media/data/docker/home-stack`. Il servizio OpenRC carica gli archivi da `docker-images/` e avvia il Compose principale. Integrare il servizio nel Compose avviato al boot e associare le variabili al relativo ambiente. Verificare eventuali collisioni dei nomi con gli altri servizi dello stack. Un file Compose separato richiede un riferimento esplicito all'avvio.
+2. Per Alpine diskless esportare l'immagine con `docker image save -o /tmp/eachenergy2mqtt-1.0.0-rc2.tar eachenergy2mqtt:1.0.0-rc2`. Sul .10 il percorso persistente dello stack è `/media/data/docker/home-stack`. Il servizio OpenRC carica gli archivi da `docker-images/` e avvia il Compose principale. Integrare il servizio nel Compose avviato al boot e associare le variabili al relativo ambiente. Verificare eventuali collisioni dei nomi con gli altri servizi dello stack. Un file Compose separato richiede un riferimento esplicito all'avvio.
 3. Al passaggio concordato fermare il vecchio servizio prima di avviare il nuovo. Due istanze sullo stesso logger potrebbero contendersi la connessione e pubblicare sugli stessi topic. Verificare i log con `docker logs --tail 50 eachenergy2mqtt`, la disponibilità del servizio, lo stato del logger, i tempi di lettura e le entità in Home Assistant. Controllare anche la persistenza al successivo riavvio del .10.
 4. Per cambiare l'ambiente ricreare solo il servizio con Compose usando gli stessi file e variabili dell'avvio. Un semplice restart mantiene l'ambiente precedente. Per il ripristino fermare l'istanza del .10, annullarne l'avvio automatico e riattivare sullo .50 il laboratorio con sorgenti, immagine e configurazione salvati. Il laboratorio monta `./src` direttamente, quindi conservare anche la revisione dei sorgenti.
 
