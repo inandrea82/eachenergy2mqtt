@@ -17,7 +17,7 @@ class NativePoller:
         self,
         client,
         interval=30.0,
-        summary_interval=60.0,
+        summary_interval=300.0,
         selectors=None,
         store=None,
     ):
@@ -137,7 +137,7 @@ class NativePoller:
             group.consecutive_failures = 0
             self.store.last_value = {**(self.last_value or {}), **group.value}
             succeeded += 1
-            log.info(
+            log.debug(
                 "POLL GROUP SUCCESS group=%s selector=0x%02X values=%s latency=%.3fs",
                 QUERY_GROUPS[selector], selector, group.value,
                 time.monotonic() - query_started,
@@ -157,7 +157,7 @@ class NativePoller:
             if succeeded or skipped:
                 self.partial_cycles += 1
 
-        log.info(
+        log.debug(
             "POLL CYCLE %s groups=%s/%s skipped=%s latency=%.3fs",
             "SUCCESS" if complete else "PARTIAL" if succeeded else "FAILED",
             succeeded + skipped, len(self.groups), skipped, time.monotonic() - started,
@@ -202,6 +202,17 @@ class NativePoller:
             },
         }
 
+    def log_summary(self, event):
+        log.info(
+            "NATIVE POLL %s cycles=%d successful=%d failed=%d partial=%d "
+            "connected=%s timeouts=%d reconnects=%d",
+            event, self.cycles, self.successful_cycles, self.failed_cycles,
+            self.partial_cycles, self.client.connected, self.client.stats.timeouts,
+            max(0, self.client.stats.connections - 1),
+        )
+        if log.isEnabledFor(logging.DEBUG):
+            log.debug("POLL DETAILS %s", self.summary())
+
     async def run(self):
 
         log.info(
@@ -223,10 +234,7 @@ class NativePoller:
 
                 if now - last_summary >= self.summary_interval:
 
-                    log.info(
-                        "NATIVE POLL SUMMARY %s",
-                        self.summary(),
-                    )
+                    self.log_summary("SUMMARY")
 
                     last_summary = now
 
@@ -250,7 +258,4 @@ class NativePoller:
 
             await self.client.close()
 
-            log.info(
-                "NATIVE POLLER STOP %s",
-                self.summary(),
-            )
+            self.log_summary("STOP")

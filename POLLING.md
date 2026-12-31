@@ -1,10 +1,10 @@
 # Letture locali del PHS6K-M1
 
-Il profilo esteso usa soltanto interrogazioni native con funzione 0x01 sulla porta TCP 8899. Il riferimento è il documento Each Energy Communication protocols 2.7.6.2. Le pagine indicate sono quelle del file PDF, inclusa la cronologia iniziale.
+Il profilo di polling usa soltanto interrogazioni native con funzione 0x01 sulla porta TCP 8899. Il riferimento è il documento Each Energy Communication protocols 2.7.6.2. Le pagine indicate sono quelle del file PDF, inclusa la cronologia iniziale.
 
 ## Frequenze di acquisizione
 
-Con NATIVE_POLLING_ENABLED e NATIVE_EXTENDED attivi e NATIVE_POLL_INTERVAL pari a 30 secondi, NativePoller.interval_for applica queste scadenze a partire dall'inizio del ciclo.
+Il polling nativo usa un solo profilo di 16 gruppi. La produzione lo avvia sempre, con `POLL_INTERVAL=30`. In laboratorio si abilita con `NATIVE_POLLING_ENABLED=true` e l'intervallo base è `NATIVE_POLL_INTERVAL=30`. Il vecchio parametro `NATIVE_EXTENDED` viene ignorato. Le scadenze partono dall'inizio del ciclo.
 
 | Intervallo | Gruppi MQTT e selettori | Pagine PDF |
 |---|---|---|
@@ -22,7 +22,7 @@ La prima lettura interroga tutti i gruppi. Senza tensione batteria valida il pro
 
 - I dati su eachenergy2mqtt/<seriale>/<gruppo>/state sono conservati dal broker. Controllare last_success e source per distinguere una misura nuova da una conservata.
 - La disponibilità del logger indica un contatto recente. La freschezza dei singoli gruppi si verifica su ciascun topic diagnostics. Un gruppo lento può avere un'età superiore ai 60 secondi anche in condizioni normali.
-- Il riepilogo NATIVE POLL SUMMARY nei log del container mostra contatori, timeout, ritentativi e intervallo di ciascun gruppo. Un gruppo saltato perché non ancora in scadenza è indicato da skipped.
+- Il riepilogo `NATIVE POLL SUMMARY` mostra cicli, errori, timeout e riconnessioni. Con `LOG_LEVEL=DEBUG` si vedono anche valori, scadenze, gruppi saltati e ritentativi.
 - Il codice 3 del campo stato batteria corrisponde a idle. Il SOC 255 non è una percentuale valida. In assenza di misure BMS i campi non disponibili sono null. Le temperature estreme delle celle restano in formato grezzo perché l'ordine tra applicazione dell'offset e conversione in gradi va verificato.
 - I codici di avviso di status, backup e hardware sono distinti. Il documento identifica i campi ma non specifica il significato dei bit dell'avviso accumulo. Il gruppo B3 riguarda il backup monofase, B5 è trifase e resta escluso.
 - Il dispositivo provato riporta zero per i flag di interrogazione generatore e stringhe e nessun gruppo batteria aggiuntivo. Le relative richieste opzionali restano escluse.

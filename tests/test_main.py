@@ -69,6 +69,8 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
         servers, stores, pollers, publishers = [], [], [], []
         client = FakeMqtt()
         native = GroupClient()
+        for selector in QUERY_GROUPS:
+            native.results.setdefault(selector, {})
         native.host, native.port = "192.0.2.10", 8899
 
         async def serve(handler, host, port):
@@ -169,7 +171,8 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(runtime.proxy.telemetry_observer is not None, cloud)
                     self.assertEqual(bool(runtime.publishers), mqtt)
                     if native:
-                        await until(lambda: len(runtime.native.selectors) == 5)
+                        await until(lambda: len(runtime.native.selectors) == len(QUERY_GROUPS))
+                        self.assertEqual(runtime.native.selectors, list(QUERY_GROUPS))
                         self.assertIs(runtime.pollers[0].store, runtime.store)
                     else:
                         runtime.native_factory.assert_not_called()

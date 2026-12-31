@@ -15,7 +15,7 @@ import simulator_sender
 
 
 logging.basicConfig(
-    level=logging.INFO,
+    level=os.getenv("LOG_LEVEL", "INFO").upper(),
     format="%(asctime)s %(levelname)s %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S"
 )
@@ -62,7 +62,6 @@ async def main():
         proxy.cloud_port
     )
     log.info("LOGGER: %s", proxy.logger_ip)
-    log.info("SERIAL: %s", proxy.serial)
 
     polling_enabled = (
         os.getenv(
@@ -70,8 +69,7 @@ async def main():
         ).lower() == "true"
     )
 
-    extended = polling_enabled and os.getenv("NATIVE_EXTENDED", "false").lower() == "true"
-    telemetry = TelemetryStore(QUERY_GROUPS if extended else None)
+    telemetry = TelemetryStore(QUERY_GROUPS if polling_enabled else None)
     poller = None
 
     if polling_enabled:
@@ -107,7 +105,7 @@ async def main():
                 "NATIVE_POLL_INTERVAL", "30"
             )),
             summary_interval=float(os.getenv(
-                "NATIVE_SUMMARY_INTERVAL", "60"
+                "NATIVE_SUMMARY_INTERVAL", "300"
             )),
             store=telemetry,
         )

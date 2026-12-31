@@ -1,0 +1,48 @@
+# Standalone service. Load the versioned image before starting the diskless host.
+services:
+  eachenergy2mqtt:
+    image: eachenergy2mqtt:1.0.0-rc1
+    container_name: eachenergy2mqtt
+    restart: unless-stopped
+    network_mode: host
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      LOGGER_IP: ${LOGGER_IP:?Set LOGGER_IP}
+      LOGGER_SERIAL: "${LOGGER_SERIAL:?Set LOGGER_SERIAL}"
+      NATIVE_PORT: "${NATIVE_PORT:-8899}"
+      NATIVE_CONNECT_TIMEOUT: "${NATIVE_CONNECT_TIMEOUT:-3}"
+      NATIVE_REQUEST_TIMEOUT: "${NATIVE_REQUEST_TIMEOUT:-3}"
+      NATIVE_REQUEST_RETRIES: "${NATIVE_REQUEST_RETRIES:-2}"
+      NATIVE_RETRY_DELAY: "${NATIVE_RETRY_DELAY:-2}"
+      NATIVE_RECONNECT_DELAY: "${NATIVE_RECONNECT_DELAY:-5}"
+      POLL_INTERVAL: "${POLL_INTERVAL:-30}"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_SUMMARY_INTERVAL: "${LOG_SUMMARY_INTERVAL:-300}"
+      MQTT_ENABLED: "${MQTT_ENABLED:-true}"
+      MQTT_HOST: ${MQTT_HOST:-127.0.0.1}
+      MQTT_PORT: "${MQTT_PORT:-1883}"
+      MQTT_USERNAME: ${MQTT_USERNAME:-}
+      MQTT_PASSWORD: ${MQTT_PASSWORD:-}
+      MQTT_TLS: "${MQTT_TLS:-false}"
+      MQTT_DISCOVERY_ENABLED: "${MQTT_DISCOVERY_ENABLED:-true}"
+      MQTT_DISCOVERY_PREFIX: ${MQTT_DISCOVERY_PREFIX:-homeassistant}
+      MQTT_TOPIC_PREFIX: ${MQTT_TOPIC_PREFIX:-eachenergy2mqtt}
+      MQTT_STALE_AFTER: "${MQTT_STALE_AFTER:-60}"
+      MQTT_UPDATE_INTERVAL: "${MQTT_UPDATE_INTERVAL:-5}"
+      MQTT_TIMEOUT: "${MQTT_TIMEOUT:-5}"
+      MQTT_RECONNECT_DELAY: "${MQTT_RECONNECT_DELAY:-5}"
+      MQTT_KEEPALIVE: "${MQTT_KEEPALIVE:-30}"
+      MODBUS_ENABLED: "${MODBUS_ENABLED:-true}"
+      MODBUS_HOST: ${MODBUS_HOST:-127.0.0.1}
+      MODBUS_PORT: "${MODBUS_PORT:-8899}"
+      MODBUS_WRITE_ENABLED: "${MODBUS_WRITE_ENABLED:-false}"
+      LOCAL_SIMULATOR_ENABLED: "${LOCAL_SIMULATOR_ENABLED:-false}"
+      SIMULATOR_URL: ${SIMULATOR_URL:-tcp://127.0.0.1:19050}
+      SIMULATOR_INTERVAL_SECONDS: "${SIMULATOR_INTERVAL_SECONDS:-300}"
+    logging:
+      driver: json-file
+      options:
+        max-size: "2m"
+        max-file: "3"

@@ -21,7 +21,7 @@ class ConfigurationTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, env, clear=True), patch.object(
             sender, "deliver"
         ) as send, self.assertLogs("simulator_sender", level="ERROR"):
-            await sender.run(native())
+            await asyncio.wait_for(sender.run(native()), timeout=2)
             send.assert_not_called()
             with self.assertRaises(ValueError):
                 sim.server_context("tls")
